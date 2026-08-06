@@ -376,7 +376,16 @@ func (h *EpisodeHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Handle artwork upload
+	if ep.Title == "" {
+		data := h.editData(r, ep, "Title is required")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_ = views.Render(w, r, "episodes/edit.html", data)
+		return
+	}
+
+	// Artwork is written and unlinked only after every validation has passed.
+	// Running it earlier meant a rejected edit still deleted the old file while
+	// returning before Save, leaving the stored path pointing at nothing.
 	artwork, uploaded, err := saveUpload(r, uploadSpec{
 		Field: "artwork", DataDir: h.dataDir,
 		Subdir: path.Join("episodes", strconv.FormatInt(ep.ID, 10)),
@@ -400,13 +409,6 @@ func (h *EpisodeHandler) Update(w http.ResponseWriter, r *http.Request) {
 			os.Remove(filepath.Join(h.dataDir, "uploads", ep.Artwork))
 		}
 		ep.Artwork = ""
-	}
-
-	if ep.Title == "" {
-		data := h.editData(r, ep, "Title is required")
-		w.WriteHeader(http.StatusUnprocessableEntity)
-		_ = views.Render(w, r, "episodes/edit.html", data)
-		return
 	}
 
 	// Persist the episode row and all its link tables (tags, sponsors, guests,

@@ -164,9 +164,14 @@ func main() {
 	// Set up backup manager
 	backupMgr := backup.NewManager(db, cfg.DataDir, cfg.DBURL, cfg.BackupRetain)
 
-	// Pre-migration backup (skip if no migrations table yet = fresh DB)
-	var hasMigrations int
-	if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='schema_migrations'").Scan(&hasMigrations); err == nil && hasMigrations > 0 {
+	// Pre-migration backup, taken only when migrations are actually pending (a
+	// fresh DB has nothing worth saving, and an up-to-date one is unchanged).
+	// Backing up on every boot instead let a container restart loop push enough
+	// fresh backups through the retention window to evict all real history.
+	migrationsFS := assetFS("migrations")
+	if pending, err := database.HasPending(db, migrationsFS); err != nil {
+		slog.Warn("could not check for pending migrations", "err", err)
+	} else if pending {
 		if _, err := backupMgr.Create("pre-migration"); err != nil {
 			slog.Warn("pre-migration backup failed", "err", err)
 		}
@@ -174,7 +179,7 @@ func main() {
 	}
 
 	// Run migrations
-	if err := database.Migrate(db, assetFS("migrations")); err != nil {
+	if err := database.Migrate(db, migrationsFS); err != nil {
 		slog.Error("failed to run migrations", "err", err)
 		os.Exit(1)
 	}
@@ -259,8 +264,18 @@ func main() {
 	// RequireAuth (below), except /uploads/site/* which holds public branding
 	// (the site logo, referenced on the unauthenticated login page). Directory
 	// listing is disabled so the tree can't be enumerated.
-	uploadsServer := forceDownload(http.StripPrefix("/uploads/", http.FileServer(noListFS{http.Dir(filepath.Join(cfg.DataDir, "uploads"))})))
-	r.Handle("/uploads/site/*", uploadsServer)
+	//
+	// The public branding route gets its own file server rooted at uploads/site
+	// rather than sharing the private one. chi matches the literal "/uploads/site/"
+	// prefix and the auth decision is made *before* http.FileServer normalizes the
+	// path, so a shared server let an unauthenticated request escape the public
+	// subtree — GET /uploads/site/%2e%2e%2f<episodeID>/<file> returned private
+	// uploads. Rooting the public server at uploads/site means a traversal can
+	// only ever clean to a path inside site/.
+	uploadsDir := filepath.Join(cfg.DataDir, "uploads")
+	uploadsServer := forceDownload(http.StripPrefix("/uploads/", http.FileServer(noListFS{http.Dir(uploadsDir)})))
+	siteUploadsServer := forceDownload(http.StripPrefix("/uploads/site/", http.FileServer(noListFS{http.Dir(filepath.Join(uploadsDir, "site"))})))
+	r.Handle("/uploads/site/*", siteUploadsServer)
 
 	r.Get("/robots.txt", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, staticFS, "robots.txt")

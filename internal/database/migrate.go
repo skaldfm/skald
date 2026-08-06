@@ -10,6 +10,43 @@ import (
 	"strings"
 )
 
+// HasPending reports whether any migration file has not yet been applied. It is
+// used to decide whether a pre-migration backup is warranted: taking one on
+// every boot instead means a restart loop churns the whole retained history.
+// A missing schema_migrations table means a fresh database, which needs no
+// pre-migration backup of an empty schema.
+func HasPending(db *sql.DB, fsys fs.FS) (bool, error) {
+	var table string
+	err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'`).Scan(&table)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("checking migrations table: %w", err)
+	}
+
+	entries, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		return false, fmt.Errorf("reading migrations directory: %w", err)
+	}
+
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".up.sql") {
+			continue
+		}
+		version := strings.TrimSuffix(e.Name(), ".up.sql")
+		var exists string
+		err := db.QueryRow("SELECT version FROM schema_migrations WHERE version = ?", version).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return true, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("checking migration %s: %w", version, err)
+		}
+	}
+	return false, nil
+}
+
 func Migrate(db *sql.DB, fsys fs.FS) error {
 	// Create migrations tracking table
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (

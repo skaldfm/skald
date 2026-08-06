@@ -258,7 +258,12 @@ func (m *Manager) StartSchedule(interval time.Duration) {
 				slog.Error("backup prune failed", "err", err)
 			}
 		}
-		runBackup()
+		// Skipped when a backup from within the last interval already exists:
+		// otherwise every restart wrote a fresh backup and pruned, so a restart
+		// loop evicted the entire retained history within `retain` cycles.
+		if ts, ok := m.LastBackupTime(); !ok || time.Since(ts) >= interval {
+			runBackup()
+		}
 
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()

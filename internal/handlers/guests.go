@@ -196,8 +196,13 @@ func (h *GuestHandler) Update(w http.ResponseWriter, r *http.Request) {
 		g.Image = ""
 	}
 
-	// Handle image upload
-	if err := h.handleImageUpload(r, &models.Guest{ID: guest.ID, Image: g.Image}); err != nil {
+	// Handle image upload. handleImageUpload writes the new path onto the struct
+	// it is given, so hand it a copy and take the result back directly. Re-reading
+	// the row here instead would resurrect the stored path whenever remove_image
+	// had just cleared it, leaving the DB pointing at a file already unlinked
+	// above and making image removal impossible.
+	img := &models.Guest{ID: guest.ID, Image: g.Image}
+	if err := h.handleImageUpload(r, img); err != nil {
 		if errors.Is(err, errBadUploadType) {
 			http.Error(w, "Unsupported image format", http.StatusBadRequest)
 			return
@@ -205,11 +210,7 @@ func (h *GuestHandler) Update(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	// Re-read to get the updated image path
-	updated, _ := h.store.Get(guest.ID)
-	if updated != nil && updated.Image != g.Image {
-		g.Image = updated.Image
-	}
+	g.Image = img.Image
 
 	if err := h.store.Update(g); err != nil {
 		serverError(w, r, err)
