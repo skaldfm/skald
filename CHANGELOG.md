@@ -4,6 +4,9 @@ All notable changes to Skald will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Backups include uploaded files.** Each backup snapshots `data/uploads/` using hard links, and restoring brings back the database and files together. Backups made before this version still restore the database only.
+
 ### Security
 - Changing your password now reliably ends every other session. A request already in progress could bring one back, and a copied cookie from the browser you made the change in kept working. **Everyone has to log in again once after upgrading.**
 - Saving a profile while an admin changes that user's role no longer restores the old role.

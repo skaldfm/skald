@@ -213,7 +213,11 @@ func TestCreatePreMigrationSkipsDuplicates(t *testing.T) {
 	create()
 	// Backup names have one-second resolution, so move the first one aside rather
 	// than sleeping.
-	if err := os.Rename(m.FilePath(mustList(t, m)[0].Name), m.FilePath("first.db")); err != nil {
+	first := mustList(t, m)[0].Name
+	if err := os.Rename(m.uploadsPath(first), m.uploadsPath("first.db")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(m.FilePath(first), m.FilePath("first.db")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -221,6 +225,18 @@ func TestCreatePreMigrationSkipsDuplicates(t *testing.T) {
 	if got := mustList(t, m); len(got) != 1 || got[0].Name != "first.db" {
 		t.Fatalf("unchanged database: got %v, want only first.db", got)
 	}
+
+	// Where uploads can't be snapshotted at all, duplicates must still go.
+	if err := os.RemoveAll(m.uploadsPath("first.db")); err != nil {
+		t.Fatal(err)
+	}
+	uploads := m.uploadsDir
+	m.uploadsDir = dbPath // not a directory, so linking fails
+	create()
+	if got := mustList(t, m); len(got) != 1 || got[0].Name != "first.db" {
+		t.Fatalf("without snapshots: got %v, want only first.db", got)
+	}
+	m.uploadsDir = uploads
 
 	if _, err := db.Exec("INSERT INTO items DEFAULT VALUES"); err != nil {
 		t.Fatalf("inserting row: %v", err)

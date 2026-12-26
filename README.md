@@ -93,10 +93,18 @@ Built-in teleprompter for recording sessions:
 - **Backup restore** — restore from any backup in the admin UI with integrity validation and automatic safety backup
 - Uses SQLite `VACUUM INTO` for consistent snapshots safe with WAL mode
 
-> **Note:** Backups cover the **database only**, not uploaded files (`data/uploads/`).
-> Restoring an old database can therefore reference assets that no longer exist on
-> disk. Back up the whole `data/` directory (or the mounted volume) at the
-> filesystem level — e.g. a volume snapshot or `restic`/`borg` — to capture uploads.
+- **Uploads included** — each backup also snapshots `data/uploads/`, and restoring brings back both
+
+> **Note:** Upload snapshots are hard links, so they take almost no extra space,
+> but a deleted upload only frees its space once every backup holding it has been
+> pruned. If `data/` is on a filesystem without hard links, or `uploads/` and
+> `backups/` are on different ones, backups cover the database only; the admin page
+> shows which ones include uploads.
+>
+> The download link gives you the database only, and backups live on the same disk
+> as the live data. For disaster recovery, copy the whole `data/` directory
+> elsewhere, e.g. with `restic`/`borg`. Use a tool that preserves hard links or
+> deduplicates, or every snapshot is copied in full.
 
 ## Tech Stack
 

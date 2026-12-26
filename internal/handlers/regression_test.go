@@ -323,3 +323,27 @@ func TestProfileUpdate(t *testing.T) {
 		}
 	}
 }
+
+// TestReplacingUploadKeepsHardLinks guards what backups rely on: replacing a file
+// must not change the hard-linked copy a backup holds of the old one.
+func TestReplacingUploadKeepsHardLinks(t *testing.T) {
+	dir := t.TempDir()
+	save := func(content string) {
+		t.Helper()
+		req := adminFileRequest(t, nil, "artwork", "a.png", content, "id", "1")
+		if _, _, err := saveUpload(req, uploadSpec{Field: "artwork", DataDir: dir, Subdir: "episodes/1", Base: "artwork", Allowed: imageExt}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("old")
+	live, snapshot := filepath.Join(dir, "uploads", "episodes", "1", "artwork.png"), filepath.Join(dir, "snapshot.png")
+	if err := os.Link(live, snapshot); err != nil {
+		t.Skip("no hard links here:", err)
+	}
+	save("new")
+	for path, want := range map[string]string{live: "new", snapshot: "old"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", filepath.Base(path), got, err, want)
+		}
+	}
+}

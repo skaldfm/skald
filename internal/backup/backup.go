@@ -17,15 +17,17 @@ import (
 type Info struct {
 	Name      string
 	Size      int64
+	Uploads   bool // has a snapshot of the uploaded files
 	CreatedAt time.Time
 }
 
-// Manager handles database backups.
+// Manager handles backups of the database and the uploaded files.
 type Manager struct {
-	db        *sql.DB
-	backupDir string
-	dbPath    string
-	retain    int
+	db         *sql.DB
+	backupDir  string
+	uploadsDir string
+	dbPath     string
+	retain     int
 }
 
 // NewManager creates a backup manager. retain is how many backups to keep (default 7).
@@ -34,15 +36,17 @@ func NewManager(db *sql.DB, dataDir, dbPath string, retain int) *Manager {
 		retain = 7
 	}
 	return &Manager{
-		db:        db,
-		backupDir: filepath.Join(dataDir, "backups"),
-		dbPath:    dbPath,
-		retain:    retain,
+		db:         db,
+		backupDir:  filepath.Join(dataDir, "backups"),
+		uploadsDir: filepath.Join(dataDir, "uploads"),
+		dbPath:     dbPath,
+		retain:     retain,
 	}
 }
 
 // Create makes a new backup with the given label (e.g. "manual", "scheduled", "pre-migration").
-// Returns the backup filename.
+// Returns the backup filename. If only the uploads can't be included, the
+// database backup is still kept and the problem logged.
 func (m *Manager) Create(label string) (string, error) {
 	if err := os.MkdirAll(m.backupDir, 0755); err != nil {
 		return "", fmt.Errorf("creating backup directory: %w", err)
@@ -61,6 +65,10 @@ func (m *Manager) Create(label string) (string, error) {
 	if err := validateSQLite(destPath); err != nil {
 		_ = os.Remove(destPath)
 		return "", fmt.Errorf("verifying backup: %w", err)
+	}
+
+	if err := m.snapshotUploads(filename); err != nil {
+		slog.Warn("backup does not include uploads", "file", filename, "err", err)
 	}
 
 	slog.Info("backup created", "file", filename)
@@ -87,9 +95,11 @@ func (m *Manager) CreatePreMigration() error {
 	if err != nil {
 		return fmt.Errorf("comparing with previous backup: %w", err)
 	}
-	if same {
+	// Keep the new one if only it has the uploads, e.g. on the first start after
+	// upgrading from a version that didn't include them.
+	if same && (previous[0].Uploads || !m.hasUploads(name)) {
 		slog.Info("discarding pre-migration backup identical to existing one", "existing", previous[0].Name)
-		return os.Remove(m.FilePath(name))
+		return m.remove(name)
 	}
 	return nil
 }
@@ -116,6 +126,7 @@ func (m *Manager) List() ([]Info, error) {
 		backups = append(backups, Info{
 			Name:      e.Name(),
 			Size:      info.Size(),
+			Uploads:   m.hasUploads(e.Name()),
 			CreatedAt: info.ModTime(),
 		})
 	}
@@ -162,8 +173,7 @@ func (m *Manager) pruneExcept(keep string) error {
 		if b.Name == keep {
 			continue
 		}
-		path := filepath.Join(m.backupDir, b.Name)
-		if err := os.Remove(path); err != nil {
+		if err := m.remove(b.Name); err != nil {
 			slog.Warn("failed to remove old backup", "file", b.Name, "err", err)
 		} else {
 			slog.Info("pruned old backup", "file", b.Name)
@@ -173,7 +183,8 @@ func (m *Manager) pruneExcept(keep string) error {
 	return nil
 }
 
-// Restore replaces the live database with a backup file.
+// Restore replaces the live database with a backup file, along with the uploads
+// if the backup has them (older ones don't; the current uploads then stay).
 // It validates the backup, creates a safety backup, closes the DB, and atomically
 // replaces the DB file.
 //
@@ -217,6 +228,23 @@ func (m *Manager) Restore(name string, ready func()) (restart bool, err error) {
 		return false, fmt.Errorf("copying backup: %w", err)
 	}
 
+	// Likewise for the uploads. The current ones are about to be replaced, so the
+	// safety backup must have them.
+	restoreUploads := m.hasUploads(name)
+	tmpUploads := m.uploadsDir + ".restoring"
+	if restoreUploads {
+		if !m.hasUploads(safetyName) {
+			os.Remove(tmpPath)
+			return false, fmt.Errorf("safety backup %s does not include uploads", safetyName)
+		}
+		_ = os.RemoveAll(tmpUploads) // left over from an interrupted restore
+		if err := linkTree(m.uploadsPath(name), tmpUploads); err != nil {
+			os.Remove(tmpPath)
+			_ = os.RemoveAll(tmpUploads)
+			return false, fmt.Errorf("preparing uploads: %w", err)
+		}
+	}
+
 	ready()
 
 	// Close the live database connection. From here on the process must restart
@@ -230,12 +258,25 @@ func (m *Manager) Restore(name string, ready func()) (restart bool, err error) {
 	os.Remove(m.dbPath + "-wal")
 	os.Remove(m.dbPath + "-shm")
 
-	if err := os.Rename(tmpPath, m.dbPath); err != nil {
-		os.Remove(tmpPath)
-		return true, fmt.Errorf("replacing database: %w", err)
+	undoUploads := func() {}
+	if restoreUploads {
+		undoUploads, err = swapDir(m.uploadsDir, tmpUploads)
+		if err != nil {
+			os.Remove(tmpPath)
+			return true, fmt.Errorf("replacing uploads: %w", err)
+		}
 	}
 
-	slog.Info("database restored", "from", name)
+	if err := os.Rename(tmpPath, m.dbPath); err != nil {
+		os.Remove(tmpPath)
+		undoUploads()
+		return true, fmt.Errorf("replacing database: %w", err)
+	}
+	if restoreUploads {
+		_ = os.RemoveAll(m.uploadsDir + ".old")
+	}
+
+	slog.Info("backup restored", "from", name, "uploads", restoreUploads)
 
 	// Prune so repeated restores don't let pre-restore backups accumulate past
 	// the retention count (the scheduler's prune won't run before the process

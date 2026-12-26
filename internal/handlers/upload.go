@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -52,25 +53,39 @@ func saveUpload(r *http.Request, spec uploadSpec) (relPath string, uploaded bool
 	name := spec.Base + ext
 	destPath := filepath.Join(uploadDir, name)
 
-	// Remove a previous file only if it lived at a different path (a same-name
-	// overwrite is handled by os.Create).
+	// Write to a new file and rename it into place. Overwriting in place would
+	// also change the hard-linked copies in backups, and lose the old file if the
+	// write failed.
+	tmpPath := destPath + "." + rand.Text() + ".tmp"
+	if err := writeFile(tmpPath, file); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", false, fmt.Errorf("writing upload file: %w", err)
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", false, fmt.Errorf("replacing upload file: %w", err)
+	}
+
+	// Remove a previous file only if it lived at a different path.
 	if spec.OldPath != "" {
 		if old := filepath.Join(spec.DataDir, "uploads", filepath.FromSlash(spec.OldPath)); old != destPath {
 			_ = os.Remove(old)
 		}
 	}
 
-	dest, err := os.Create(destPath)
-	if err != nil {
-		return "", false, fmt.Errorf("creating upload file: %w", err)
-	}
-	defer dest.Close()
-
-	if _, err := io.Copy(dest, file); err != nil {
-		return "", false, fmt.Errorf("writing upload file: %w", err)
-	}
-
 	return path.Join(spec.Subdir, name), true, nil
+}
+
+func writeFile(path string, src io.Reader) error {
+	dest, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(dest, src); err != nil {
+		_ = dest.Close()
+		return err
+	}
+	return dest.Close()
 }
 
 // checkUpload returns errBadUploadType if a file was submitted in field with a

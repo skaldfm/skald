@@ -80,6 +80,11 @@ func (h *AdminHandler) DownloadBackup(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	// Sanitize to prevent path traversal
 	name = filepath.Base(name)
+	if !strings.HasSuffix(name, ".db") {
+		// Uploads snapshots sit next to the backups; don't list their contents.
+		http.NotFound(w, r)
+		return
+	}
 	path := h.backups.FilePath(name)
 
 	w.Header().Set("Content-Disposition", "attachment; filename="+name)

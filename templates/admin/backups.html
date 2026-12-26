@@ -6,7 +6,7 @@
     <div class="flex items-center justify-between">
         <div>
             <h1 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Backups</h1>
-            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Database snapshots for disaster recovery</p>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Snapshots of the database and uploaded files. They are stored next to the live data, so keep a copy elsewhere too.</p>
         </div>
         <form method="POST" action="/admin/backups">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -23,6 +23,7 @@
                 <tr>
                     <th class="px-6 py-3 text-left text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Filename</th>
                     <th class="px-6 py-3 text-left text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Size</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Uploads</th>
                     <th class="px-6 py-3 text-left text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Created</th>
                     <th class="px-6 py-3 text-right text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Actions</th>
                 </tr>
@@ -32,10 +33,11 @@
                 <tr class="hover:bg-gray-50 dark:hover:bg-gray-700">
                     <td class="px-6 py-4 text-sm font-medium text-gray-900 dark:text-gray-100">{{.Name}}</td>
                     <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">{{formatBytes .Size}}</td>
+                    <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">{{if .Uploads}}Included{{else}}Not included{{end}}</td>
                     <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">{{.CreatedAt.Format "Jan 2, 2006 15:04"}}</td>
                     <td class="px-6 py-4 text-right space-x-3">
-                        <a href="/admin/backups/{{.Name}}" class="text-sm text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300">Download</a>
-                        <form method="POST" action="/admin/backups/restore" class="inline" data-confirm="This will replace the current database and restart the application. A safety backup will be created first.&#10;&#10;Continue?">
+                        <a href="/admin/backups/{{.Name}}" class="text-sm text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300" title="Downloads the database only">Download</a>
+                        <form method="POST" action="/admin/backups/restore" class="inline" data-confirm="This will replace the current database{{if .Uploads}} and uploaded files{{else}} (this backup has no uploaded files, so the current ones stay){{end}} and restart the application. A safety backup will be created first.&#10;&#10;Continue?">
                             <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
                             <input type="hidden" name="name" value="{{.Name}}">
                             <button type="submit" class="text-sm text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-300">Restore</button>
