@@ -9,6 +9,20 @@ All notable changes to Skald will be documented in this file.
 - **Sponsor order documents and episode assets are limited to their show's users** — they could be fetched by path under `/uploads/` by anyone logged in.
 - A failed show-access lookup now refuses the request instead of listing every show.
 - The next-episode-number hint no longer reveals episode numbers from shows you can't access.
+- Changing your password now logs out your other sessions.
+
+### Fixed
+- **Uploading an asset with an existing filename no longer overwrites the first one.** Deleting one of two older assets that share a file keeps the file for the other.
+- A successful restore shows a restarting page instead of "Internal Server Error".
+- The timeline no longer drops episodes on the first or last day it covers when the server isn't on UTC.
+- Upcoming schedules include episodes due today.
+- One person can be both guest and host of an episode (migration 017).
+- A rejected image or document no longer leaves a half-created episode, person or sponsorship behind.
+- Changing your profile email to one already in use shows an error instead of a 500.
+- The prompter keeps the screen on while scrolling (needs HTTPS or localhost).
+
+### Documentation
+- `SKALD_SECURE_COOKIES` is now in the README and compose file: plain-HTTP installs need it set to `false`.
 
 ## [0.4.1] - 2026-12-26
 

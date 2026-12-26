@@ -100,6 +100,11 @@ func (h *GuestHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := checkUpload(r, "image", imageExt); err != nil {
+		http.Error(w, "Unsupported image format", http.StatusBadRequest)
+		return
+	}
+
 	guest, err := h.store.Create(g)
 	if err != nil {
 		serverError(w, r, err)

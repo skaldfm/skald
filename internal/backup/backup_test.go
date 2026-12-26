@@ -62,7 +62,16 @@ func TestCreateAndRestore(t *testing.T) {
 		t.Fatalf("expected 2 rows before restore, got %d", n)
 	}
 
-	restart, err := m.Restore(name)
+	readyCalls := 0
+	restart, err := m.Restore(name, func() {
+		readyCalls++
+		if err := db.Ping(); err != nil {
+			t.Errorf("database must still be usable in ready: %v", err)
+		}
+	})
+	if readyCalls != 1 {
+		t.Errorf("ready called %d times, want 1", readyCalls)
+	}
 	if err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
@@ -105,7 +114,7 @@ func TestRestorePrunesSafetyBackups(t *testing.T) {
 		t.Fatalf("expected 3 backups before restore (Create doesn't prune), got %d", got)
 	}
 
-	if _, err := m.Restore(restoreFrom); err != nil {
+	if _, err := m.Restore(restoreFrom, func() {}); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
 
@@ -133,7 +142,7 @@ func TestRestoreRejectsBadName(t *testing.T) {
 
 	m := NewManager(db, dir, dbPath, 7)
 
-	restart, err := m.Restore("not-a-backup.txt")
+	restart, err := m.Restore("not-a-backup.txt", func() {})
 	if err == nil {
 		t.Fatal("expected error for non-.db filename")
 	}
@@ -168,7 +177,7 @@ func TestRestoreOldestAtFullRetention(t *testing.T) {
 		t.Fatalf("Create(b): %v", err)
 	}
 
-	if _, err := m.Restore(oldest); err != nil {
+	if _, err := m.Restore(oldest, func() {}); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
 	if _, err := os.Stat(m.FilePath(oldest)); err != nil {

@@ -3,7 +3,6 @@ package handlers
 import (
 	"net/http"
 	"sort"
-	"time"
 
 	"github.com/skaldfm/skald/internal/auth"
 	"github.com/skaldfm/skald/internal/models"
@@ -59,8 +58,6 @@ func (h *DashboardHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	now := time.Now()
-
 	// Global status counts
 	globalCounts := make(map[string]int)
 	for _, ep := range allEpisodes {
@@ -88,10 +85,11 @@ func (h *DashboardHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	recent := allEpisodes[:recentLimit]
 
-	// Upcoming episodes (future publish dates, sorted nearest first)
+	// Upcoming episodes (due today or later, sorted nearest first)
+	day := today()
 	var upcoming []models.Episode
 	for _, ep := range allEpisodes {
-		if ep.PublishDate != nil && ep.PublishDate.After(now) {
+		if isUpcoming(ep, day) {
 			upcoming = append(upcoming, ep)
 		}
 	}

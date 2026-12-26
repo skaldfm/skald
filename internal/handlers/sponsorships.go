@@ -95,6 +95,11 @@ func (h *SponsorshipHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := checkUpload(r, "order_file", docExt); err != nil {
+		http.Error(w, "Unsupported document format", http.StatusBadRequest)
+		return
+	}
+
 	sp, err := h.store.Create(name)
 	if err != nil {
 		serverError(w, r, err)

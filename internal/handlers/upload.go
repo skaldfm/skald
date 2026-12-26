@@ -73,6 +73,21 @@ func saveUpload(r *http.Request, spec uploadSpec) (relPath string, uploaded bool
 	return path.Join(spec.Subdir, name), true, nil
 }
 
+// checkUpload returns errBadUploadType if a file was submitted in field with a
+// disallowed extension. Create handlers call it before inserting the row that
+// saveUpload needs an ID from, so a rejected file doesn't leave a stub behind.
+func checkUpload(r *http.Request, field string, allowed func(string) (string, bool)) error {
+	file, header, err := r.FormFile(field)
+	if err != nil {
+		return nil // no file submitted
+	}
+	_ = file.Close()
+	if _, ok := allowed(header.Filename); !ok {
+		return errBadUploadType
+	}
+	return nil
+}
+
 // removeEpisodeUploads deletes an episode's on-disk upload directories: fixed-
 // name artwork under uploads/episodes/<id> and generic attachments under
 // uploads/<id>. Best-effort — called after the DB row (and its cascaded asset

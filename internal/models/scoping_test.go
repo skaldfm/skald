@@ -2,9 +2,12 @@ package models
 
 import (
 	"database/sql"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"testing/fstest"
 
 	"github.com/skaldfm/skald/internal/database"
 )
@@ -280,4 +283,71 @@ func TestAccessibleIDsMatchesAccessibleToShows(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestGuestCanAlsoHost covers migration 017: one person can hold both roles, and
+// links made before it survive the table rebuild.
+func TestGuestCanAlsoHost(t *testing.T) {
+	src := os.DirFS(filepath.Join("..", "..", "migrations"))
+	before := fstest.MapFS{}
+	files, err := fs.Glob(src, "*.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if f >= "017" {
+			continue
+		}
+		data, err := fs.ReadFile(src, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[f] = &fstest.MapFile{Data: data}
+	}
+
+	dir := t.TempDir()
+	db, err := database.Open(filepath.Join(dir, "test.db"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := database.Migrate(db, before); err != nil {
+		t.Fatal(err)
+	}
+	show := mustExec(t, db, `INSERT INTO shows (name) VALUES ('S')`)
+	ep := mustExec(t, db, `INSERT INTO episodes (show_id, title) VALUES (?, 'E')`, show)
+	a := mustExec(t, db, `INSERT INTO guests (name) VALUES ('A')`)
+	b := mustExec(t, db, `INSERT INTO guests (name) VALUES ('B')`)
+	mustExec(t, db, `INSERT INTO episode_guests (episode_id, guest_id, role) VALUES (?, ?, 'host'), (?, ?, 'guest')`, ep, a, ep, b)
+
+	if err := database.Migrate(db, src); err != nil {
+		t.Fatalf("migration 017: %v", err)
+	}
+	store := NewGuestStore(db)
+	check := func(when string, wantHosts, wantGuests []int64) {
+		t.Helper()
+		hosts, err := store.HostIDsForEpisode(ep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		guests, err := store.GuestIDsForEpisode(ep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(hosts, wantHosts) || !slices.Equal(guests, wantGuests) {
+			t.Errorf("%s: hosts = %v guests = %v, want %v and %v", when, hosts, guests, wantHosts, wantGuests)
+		}
+	}
+	check("after migrating", []int64{a}, []int64{b})
+
+	if err := store.SetEpisodeGuests(ep, []int64{a}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetEpisodeHosts(ep, []int64{a}); err != nil {
+		t.Fatal(err)
+	}
+	check("same person in both roles", []int64{a}, []int64{a})
+
+	mustExec(t, db, `DELETE FROM guests WHERE id = ?`, a)
+	check("after deleting the person", nil, nil)
 }

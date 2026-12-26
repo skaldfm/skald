@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -213,10 +214,21 @@ func (h *AuthHandler) ProfileUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	existing, err := h.users.GetByEmail(email)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	if existing != nil && existing.ID != user.ID {
+		renderErr("An account with that email already exists")
+		return
+	}
+
 	user.DisplayName = name
 	user.Email = email
 
 	// Password change (only if any password field is filled)
+	passwordChanged := false
 	if currentPassword != "" || newPassword != "" || confirmPassword != "" {
 		if !auth.CheckPassword(user.PasswordHash, currentPassword) {
 			renderErr("Current password is incorrect")
@@ -236,6 +248,7 @@ func (h *AuthHandler) ProfileUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		user.PasswordHash = hash
+		passwordChanged = true
 	}
 
 	if err := h.users.Update(user); err != nil {
@@ -243,7 +256,26 @@ func (h *AuthHandler) ProfileUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if passwordChanged {
+		if err := h.endOtherSessions(r.Context(), user.ID); err != nil {
+			serverError(w, r, err)
+			return
+		}
+	}
+
 	http.Redirect(w, r, "/profile?saved=1", http.StatusSeeOther)
+}
+
+// endOtherSessions logs the user out everywhere except the current session, so
+// changing a password also locks out anyone who was using the old one.
+func (h *AuthHandler) endOtherSessions(ctx context.Context, userID int64) error {
+	current := h.session.Token(ctx)
+	return h.session.Iterate(ctx, func(ctx context.Context) error {
+		if h.session.GetInt64(ctx, "user_id") != userID || h.session.Token(ctx) == current {
+			return nil
+		}
+		return h.session.Destroy(ctx)
+	})
 }
 
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {

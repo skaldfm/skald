@@ -197,6 +197,11 @@ func (h *EpisodeHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if err := checkUpload(r, "artwork", imageExt); err != nil {
+		http.Error(w, "Unsupported image format", http.StatusBadRequest)
+		return
+	}
+
 	ep, err := h.episodes.Create(showID, title, description, status)
 	if err != nil {
 		serverError(w, r, err)

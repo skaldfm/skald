@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/rand"
 	"fmt"
 	"io"
 	"net/http"
@@ -85,8 +86,10 @@ func (h *AssetHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Save file
-	destPath := filepath.Join(uploadDir, header.Filename)
+	// Save under a unique name, so a second upload with the same filename doesn't
+	// overwrite the first. The original name is kept in the database.
+	storedName := rand.Text() + filepath.Ext(header.Filename)
+	destPath := filepath.Join(uploadDir, storedName)
 	dest, err := os.Create(destPath)
 	if err != nil {
 		http.Error(w, "Failed to save file", http.StatusInternalServerError)
@@ -96,15 +99,17 @@ func (h *AssetHandler) Upload(w http.ResponseWriter, r *http.Request) {
 
 	written, err := io.Copy(dest, file)
 	if err != nil {
+		_ = os.Remove(destPath)
 		http.Error(w, "Failed to write file", http.StatusInternalServerError)
 		return
 	}
 
 	// Store the path relative to the data dir so the DB stays portable if the
 	// data directory moves or is restored on another host.
-	relPath := filepath.Join("uploads", episodeIDStr, header.Filename)
+	relPath := filepath.Join("uploads", episodeIDStr, storedName)
 	_, err = h.store.Create(episodeID, header.Filename, relPath, header.Header.Get("Content-Type"), written, assetType)
 	if err != nil {
+		_ = os.Remove(destPath)
 		serverError(w, r, err)
 		return
 	}
@@ -178,13 +183,20 @@ func (h *AssetHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Remove file from disk
-	os.Remove(h.resolvePath(asset.Filepath))
-
-	// Remove from database
 	if err := h.store.Delete(id); err != nil {
 		serverError(w, r, err)
 		return
+	}
+
+	// Assets uploaded before stored names were unique can share a file, so only
+	// remove it once nothing else points at it.
+	inUse, err := h.store.PathInUse(asset.Filepath)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	if !inUse {
+		_ = os.Remove(h.resolvePath(asset.Filepath))
 	}
 
 	http.Redirect(w, r, fmt.Sprintf("/episodes/%d", asset.EpisodeID), http.StatusSeeOther)

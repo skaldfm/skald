@@ -120,6 +120,11 @@ docker compose up -d
 
 Skald will be available at `http://localhost:7707`. Data is persisted in a Docker volume.
 
+> **Opening Skald over plain HTTP?** If you reach it at an address like
+> `http://192.168.1.10:7707`, or your browser refuses secure cookies on localhost
+> (Safari does), setup and login fail with "CSRF token validation failed". Put it
+> behind an HTTPS reverse proxy, or set `SKALD_SECURE_COOKIES=false`.
+
 To run the container as a specific user/group (useful for matching volume ownership):
 
 ```yaml
@@ -147,6 +152,7 @@ Configuration can be set via environment variables or an optional `.env` file in
 | `SKALD_DB_URL` | `{DataDir}/skald.db` | Database connection string |
 | `SKALD_BACKUP_INTERVAL` | `24h` | Scheduled backup frequency (Go duration) |
 | `SKALD_BACKUP_RETAIN` | `14` | Number of backups to keep |
+| `SKALD_SECURE_COOKIES` | `true` | Send cookies over HTTPS only. Set to `false` if you open Skald over plain `http://` |
 | `SKALD_OPEN_REGISTRATION` | `false` | Allow self-service account creation |
 | `SKALD_LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |
 | `SKALD_LOG_FORMAT` | `text` | Log format: `text` or `json` |

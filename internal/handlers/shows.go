@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/skaldfm/skald/internal/auth"
@@ -135,13 +134,13 @@ func (h *ShowHandler) Show(w http.ResponseWriter, r *http.Request) {
 	statusCounts := make(map[string]int)
 	publishedCount := 0
 	var nextEpisode *models.Episode
-	now := time.Now()
+	day := today()
 	for i, ep := range episodes {
 		statusCounts[ep.Status]++
 		if ep.Status == "published" {
 			publishedCount++
 		}
-		if ep.PublishDate != nil && ep.PublishDate.After(now) {
+		if isUpcoming(ep, day) {
 			if nextEpisode == nil || ep.PublishDate.Before(*nextEpisode.PublishDate) {
 				nextEpisode = &episodes[i]
 			}

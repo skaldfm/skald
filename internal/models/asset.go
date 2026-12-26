@@ -77,6 +77,15 @@ func (s *AssetStore) Create(episodeID int64, filename, filepath, filetype string
 	return s.Get(id)
 }
 
+// PathInUse reports whether any asset is stored at the given path.
+func (s *AssetStore) PathInUse(filepath string) (bool, error) {
+	var inUse bool
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM assets WHERE filepath = ?)`, filepath).Scan(&inUse); err != nil {
+		return false, fmt.Errorf("checking asset path: %w", err)
+	}
+	return inUse, nil
+}
+
 func (s *AssetStore) Delete(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM assets WHERE id = ?`, id)
 	if err != nil {

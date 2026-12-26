@@ -201,7 +201,7 @@ func (h *TimelineHandler) Timeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	now := time.Now()
+	now := today()
 	var columns []TimelineColumn
 	var unscheduled []models.Episode
 	todayIdx := -1
@@ -214,7 +214,6 @@ func (h *TimelineHandler) Timeline(w http.ResponseWriter, r *http.Request) {
 			todayWeekday = 7
 		}
 		thisMonday := now.AddDate(0, 0, -(todayWeekday - 1))
-		thisMonday = time.Date(thisMonday.Year(), thisMonday.Month(), thisMonday.Day(), 0, 0, 0, 0, time.Local)
 
 		start := thisMonday.AddDate(0, 0, -8*7)
 		end := thisMonday.AddDate(0, 0, 9*7) // 8 weeks ahead + end of that week
@@ -269,8 +268,8 @@ func (h *TimelineHandler) Timeline(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		// Month view: 3 months back to 3 months ahead
-		start := time.Date(now.Year(), now.Month()-3, 1, 0, 0, 0, 0, time.Local)
-		end := time.Date(now.Year(), now.Month()+4, 0, 0, 0, 0, 0, time.Local)
+		start := time.Date(now.Year(), now.Month()-3, 1, 0, 0, 0, 0, time.UTC)
+		end := time.Date(now.Year(), now.Month()+4, 0, 0, 0, 0, 0, time.UTC)
 
 		type monthKey struct {
 			year  int
@@ -301,7 +300,7 @@ func (h *TimelineHandler) Timeline(w http.ResponseWriter, r *http.Request) {
 			if isCurrent {
 				todayIdx = len(columns) - 1
 			}
-			cur = time.Date(cur.Year(), cur.Month()+1, 1, 0, 0, 0, 0, time.Local)
+			cur = time.Date(cur.Year(), cur.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 		}
 	}
 

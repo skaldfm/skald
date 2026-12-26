@@ -182,7 +182,11 @@ func (m *Manager) pruneExcept(keep string) error {
 // closed DB) and the caller MUST exit so it restarts against the new DB file —
 // this holds on both success and failure, since the close happens before the
 // swap and is not undone on error.
-func (m *Manager) Restore(name string) (restart bool, err error) {
+//
+// ready is called right before the close, once everything likely to fail has
+// succeeded. It is the caller's last chance to use the database, which includes
+// responding to an HTTP request: saving the session writes to it.
+func (m *Manager) Restore(name string, ready func()) (restart bool, err error) {
 	// Sanitize filename
 	name = filepath.Base(name)
 	if !strings.HasSuffix(name, ".db") {
@@ -206,21 +210,25 @@ func (m *Manager) Restore(name string) (restart bool, err error) {
 	}
 	slog.Info("safety backup created", "file", safetyName)
 
+	// Copy next to the live DB first, so the swap itself is just a rename.
+	tmpPath := m.dbPath + ".restoring"
+	if err := copyFile(backupPath, tmpPath); err != nil {
+		os.Remove(tmpPath)
+		return false, fmt.Errorf("copying backup: %w", err)
+	}
+
+	ready()
+
 	// Close the live database connection. From here on the process must restart
 	// regardless of outcome — the DB handle is dead.
 	if err := m.db.Close(); err != nil {
-		return false, fmt.Errorf("closing database: %w", err)
+		os.Remove(tmpPath)
+		return true, fmt.Errorf("closing database: %w", err)
 	}
 
 	// Remove WAL files to prevent stale WAL from corrupting the restored DB
 	os.Remove(m.dbPath + "-wal")
 	os.Remove(m.dbPath + "-shm")
-
-	// Atomic replace: copy to temp file, then rename over the live DB
-	tmpPath := m.dbPath + ".restoring"
-	if err := copyFile(backupPath, tmpPath); err != nil {
-		return true, fmt.Errorf("copying backup: %w", err)
-	}
 
 	if err := os.Rename(tmpPath, m.dbPath); err != nil {
 		os.Remove(tmpPath)

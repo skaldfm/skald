@@ -216,6 +216,26 @@
         speedDisplay.textContent = speed;
     }
 
+    // Keep the screen on while scrolling: nobody touches the device mid-read.
+    // Browsers only offer this over HTTPS or on localhost, and drop the lock
+    // whenever the page is hidden.
+    var wakeLock = null;
+    function allowSleep() {
+        if (wakeLock) wakeLock.release();
+        wakeLock = null;
+    }
+    function keepAwake() {
+        if (!navigator.wakeLock) return;
+        navigator.wakeLock.request('screen').then(function(lock) {
+            allowSleep();
+            if (playing) wakeLock = lock;
+            else lock.release();
+        }).catch(function() {}); // refused, e.g. low battery: carry on without
+    }
+    document.addEventListener('visibilitychange', function() {
+        if (playing && document.visibilityState === 'visible') keepAwake();
+    });
+
     window.togglePlay = function() {
         playing = !playing;
         playBtn.textContent = playing ? 'Pause' : 'Play';
@@ -227,7 +247,9 @@
             scrollAccumulator = 0;
             animFrame = requestAnimationFrame(scroll);
             hideControlsAfterDelay();
+            keepAwake();
         } else {
+            allowSleep();
             cancelAnimationFrame(animFrame);
             showControls();
         }
@@ -251,6 +273,7 @@
 
         if (scrollEl.scrollTop >= scrollEl.scrollHeight - scrollEl.clientHeight) {
             playing = false;
+            allowSleep();
             playBtn.textContent = 'Play';
             playBtn.classList.add('bg-indigo-600');
             playBtn.classList.remove('bg-red-600');

@@ -93,7 +93,15 @@ func (h *AdminHandler) RestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	restart, err := h.backups.Restore(name)
+	restart, err := h.backups.Restore(name, func() {
+		// Meta refresh rather than a script, which the CSP would block.
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="3;url=/admin/backups"><title>Restoring...</title><link rel="stylesheet" href="/static/css/style.css"></head>
+<body class="bg-gray-900 text-gray-100 flex items-center justify-center min-h-screen">
+<div class="text-center"><h1 class="text-2xl font-bold mb-4">Restoring Database</h1>
+<p class="text-gray-400">The application is restarting. Please wait...</p>
+</div></body></html>`))
+	})
 	if err != nil {
 		slog.Error("restore failed", "err", err)
 		if !restart {
@@ -101,35 +109,18 @@ func (h *AdminHandler) RestoreBackup(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Restore failed. Check the server logs for details.", http.StatusInternalServerError)
 			return
 		}
-		// The DB has been closed but not successfully swapped: the process can no
-		// longer serve requests. Report, then exit non-zero so the supervisor
-		// restarts us against the (intact) original database file.
-		http.Error(w, "Restore failed after the database was taken offline. The server is restarting; check the logs.", http.StatusInternalServerError)
-		if f, ok := w.(http.Flusher); ok {
-			f.Flush()
-		}
-		go func() {
-			time.Sleep(500 * time.Millisecond)
-			os.Exit(1)
-		}()
-		return
 	}
 
-	w.Header().Set("Content-Type", "text/html")
-	_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Restoring...</title></head>
-<body class="bg-gray-900 text-gray-100 flex items-center justify-center min-h-screen">
-<div class="text-center"><h1 class="text-2xl font-bold mb-4">Database Restored</h1>
-<p class="text-gray-400">Application is restarting. Please wait...</p>
-<script>setTimeout(function(){ window.location.href = '/admin/backups'; }, 3000);</script>
-</div></body></html>`))
-
-	if f, ok := w.(http.Flusher); ok {
-		f.Flush()
+	// The DB is closed, so exit and let the supervisor restart us: against the
+	// restored database, or the intact original (exiting non-zero) if the swap
+	// failed. The delay lets the response above reach the browser.
+	code := 0
+	if err != nil {
+		code = 1
 	}
-
 	go func() {
 		time.Sleep(500 * time.Millisecond)
-		os.Exit(0)
+		os.Exit(code)
 	}()
 }
 

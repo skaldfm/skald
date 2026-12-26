@@ -10,6 +10,8 @@ services:
       - SKALD_PORT=7707
       - PUID=1000
       - PGID=1000
+      # Uncomment if you open Skald over plain http:// (no HTTPS proxy in front)
+      # - SKALD_SECURE_COOKIES=false
     restart: unless-stopped
 
 volumes:
