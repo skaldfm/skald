@@ -37,28 +37,28 @@
                 <select name="status" id="status"
                         class="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-600 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:bg-gray-700 dark:text-gray-100">
                     {{range .Statuses}}
-                    <option value="{{.}}" {{if eq . "idea"}}selected{{end}}>{{statusLabel .}}</option>
+                    <option value="{{.}}" {{if eq . $.Status}}selected{{end}}>{{statusLabel .}}</option>
                     {{end}}
                 </select>
             </div>
 
             <div>
                 <label for="episode_number" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Episode Number</label>
-                <input type="number" name="episode_number" id="episode_number" min="1"
+                <input type="number" name="episode_number" id="episode_number" min="1" value="{{if .EpisodeNumber}}{{.EpisodeNumber}}{{end}}"
                        class="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-600 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:bg-gray-700 dark:text-gray-100">
                 <div id="episode-number-hint" class="mt-1"></div>
             </div>
 
             <div>
                 <label for="season_number" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Season Number</label>
-                <input type="number" name="season_number" id="season_number" min="1"
+                <input type="number" name="season_number" id="season_number" min="1" value="{{if .SeasonNumber}}{{.SeasonNumber}}{{end}}"
                        hx-get="/episodes/next-number" hx-target="#episode-number-hint" hx-include="#show_id"
                        class="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-600 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:bg-gray-700 dark:text-gray-100">
             </div>
 
             <div>
                 <label for="publish_date" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Publish Date</label>
-                <input type="text" name="publish_date" id="publish_date" placeholder="YYYY-MM-DD" data-datefield
+                <input type="text" name="publish_date" id="publish_date" placeholder="YYYY-MM-DD" data-datefield value="{{if .PublishDate}}{{.PublishDate}}{{end}}"
                        class="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-600 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:bg-gray-700 dark:text-gray-100">
             </div>
         </div>
@@ -81,12 +81,12 @@
         <div>
             <label for="script" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Script</label>
             <textarea name="script" id="script" rows="12"
-                      class="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-600 px-3 py-2 font-mono text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:bg-gray-700 dark:text-gray-100"></textarea>
+                      class="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-600 px-3 py-2 font-mono text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:bg-gray-700 dark:text-gray-100">{{if .Script}}{{.Script}}{{end}}</textarea>
         </div>
 
         <div>
             <label for="tags" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Tags</label>
-            <input type="text" name="tags" id="tags"
+            <input type="text" name="tags" id="tags" value="{{if .Tags}}{{.Tags}}{{end}}"
                    placeholder="Comma-separated tags"
                    class="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-600 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:bg-gray-700 dark:text-gray-100">
             <p class="mt-1 text-xs text-gray-400 dark:text-gray-500">Separate tags with commas</p>
@@ -95,7 +95,7 @@
         <div>
             <label for="show_notes" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Show Notes</label>
             <textarea name="show_notes" id="show_notes" rows="6"
-                      class="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-600 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:bg-gray-700 dark:text-gray-100"></textarea>
+                      class="mt-1 block w-full rounded-md border border-gray-300 dark:border-gray-600 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:bg-gray-700 dark:text-gray-100">{{if .ShowNotes}}{{.ShowNotes}}{{end}}</textarea>
         </div>
 
         <div class="flex items-center justify-end space-x-3">

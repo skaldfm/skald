@@ -78,9 +78,11 @@ func (h *SponsorshipHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	name := strings.TrimSpace(r.FormValue("name"))
 	if name == "" {
+		sp := &models.Sponsorship{}
+		h.fillFromForm(sp, r)
 		data := map[string]any{
-			"Error": "Name is required",
-			"Name":  name,
+			"Error":       "Name is required",
+			"Sponsorship": sp,
 		}
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_ = views.Render(w, r, "sponsorships/new.html", data)
@@ -190,6 +192,7 @@ func (h *SponsorshipHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sp.Name = strings.TrimSpace(r.FormValue("name"))
+	h.fillFromForm(sp, r)
 	if sp.Name == "" {
 		data := map[string]any{
 			"Sponsorship": sp,
@@ -199,8 +202,6 @@ func (h *SponsorshipHandler) Update(w http.ResponseWriter, r *http.Request) {
 		_ = views.Render(w, r, "sponsorships/edit.html", data)
 		return
 	}
-
-	h.fillFromForm(sp, r)
 
 	// Handle order file upload
 	if err := h.handleOrderUpload(sp, r); err != nil {

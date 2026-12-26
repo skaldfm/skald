@@ -129,7 +129,7 @@ func TestEpisodePickersAreScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	data, err := h.editData(asEditor(adminRequest(nil, ""), f.mine), ep, "")
+	data, err := h.editData(asEditor(adminRequest(nil, ""), f.mine), ep, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

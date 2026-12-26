@@ -103,10 +103,35 @@ func (h *EpisodeHandler) New(w http.ResponseWriter, r *http.Request) {
 		"Shows":    shows,
 		"Statuses": models.Statuses,
 		"ShowID":   r.URL.Query().Get("show"),
+		"Status":   "idea",
 	}
 	if err := views.Render(w, r, "episodes/new.html", data); err != nil {
 		serverError(w, r, err)
 	}
+}
+
+// newData is the new-episode form as submitted, to show again with an error.
+// Browsers don't let a chosen file be filled in again, so artwork is the exception.
+func (h *EpisodeHandler) newData(r *http.Request, errMsg string) (map[string]any, error) {
+	shows, err := accessibleShows(r, h.shows)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"Error":         errMsg,
+		"Shows":         shows,
+		"Statuses":      models.Statuses,
+		"Title":         r.FormValue("title"),
+		"ShowID":        r.FormValue("show_id"),
+		"Status":        r.FormValue("status"),
+		"EpisodeNumber": r.FormValue("episode_number"),
+		"SeasonNumber":  r.FormValue("season_number"),
+		"PublishDate":   r.FormValue("publish_date"),
+		"Description":   r.FormValue("description"),
+		"Script":        r.FormValue("script"),
+		"Tags":          r.FormValue("tags"),
+		"ShowNotes":     r.FormValue("show_notes"),
+	}, nil
 }
 
 func (h *EpisodeHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -138,15 +163,10 @@ func (h *EpisodeHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if title == "" || showID == 0 {
-		shows, _ := accessibleShows(r, h.shows)
-		data := map[string]any{
-			"Error":       "Title and show are required",
-			"Title":       title,
-			"Description": description,
-			"Status":      status,
-			"ShowID":      showIDStr,
-			"Shows":       shows,
-			"Statuses":    models.Statuses,
+		data, err := h.newData(r, "Title and show are required")
+		if err != nil {
+			serverError(w, r, err)
+			return
 		}
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_ = views.Render(w, r, "episodes/new.html", data)
@@ -180,16 +200,11 @@ func (h *EpisodeHandler) Create(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if exists {
-			shows, _ := accessibleShows(r, h.shows)
 			code := views.EpisodeCode(seNumber, epNumber)
-			data := map[string]any{
-				"Error":       fmt.Sprintf("%s already exists in this show", code),
-				"Title":       title,
-				"Description": description,
-				"Status":      status,
-				"ShowID":      showIDStr,
-				"Shows":       shows,
-				"Statuses":    models.Statuses,
+			data, err := h.newData(r, fmt.Sprintf("%s already exists in this show", code))
+			if err != nil {
+				serverError(w, r, err)
+				return
 			}
 			w.WriteHeader(http.StatusUnprocessableEntity)
 			_ = views.Render(w, r, "episodes/new.html", data)
@@ -297,7 +312,7 @@ func (h *EpisodeHandler) Edit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, err := h.editData(r, ep, "")
+	data, err := h.editData(r, ep, nil, "")
 	if err != nil {
 		serverError(w, r, err)
 		return
@@ -369,6 +384,13 @@ func (h *EpisodeHandler) Update(w http.ResponseWriter, r *http.Request) {
 		ep.PublishDate = nil
 	}
 
+	links := models.EpisodeLinks{
+		TagNames:       parseTags(r.FormValue("tags")),
+		SponsorshipIDs: parseIDs(r.Form["sponsorship_ids"]),
+		GuestIDs:       parseIDs(r.Form["guest_ids"]),
+		HostIDs:        parseIDs(r.Form["host_ids"]),
+	}
+
 	// Check for duplicate episode number
 	if ep.EpisodeNumber != nil {
 		exists, err := h.episodes.EpisodeNumberExists(ep.ShowID, ep.SeasonNumber, ep.EpisodeNumber, ep.ID)
@@ -378,7 +400,7 @@ func (h *EpisodeHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 		if exists {
 			code := views.EpisodeCode(ep.SeasonNumber, ep.EpisodeNumber)
-			data, err := h.editData(r, ep, fmt.Sprintf("%s already exists in this show", code))
+			data, err := h.editData(r, ep, &links, fmt.Sprintf("%s already exists in this show", code))
 			if err != nil {
 				serverError(w, r, err)
 				return
@@ -390,7 +412,7 @@ func (h *EpisodeHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if ep.Title == "" {
-		data, err := h.editData(r, ep, "Title is required")
+		data, err := h.editData(r, ep, &links, "Title is required")
 		if err != nil {
 			serverError(w, r, err)
 			return
@@ -400,12 +422,6 @@ func (h *EpisodeHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	links := models.EpisodeLinks{
-		TagNames:       parseTags(r.FormValue("tags")),
-		SponsorshipIDs: parseIDs(r.Form["sponsorship_ids"]),
-		GuestIDs:       parseIDs(r.Form["guest_ids"]),
-		HostIDs:        parseIDs(r.Form["host_ids"]),
-	}
 	if !requireLinkable(w, r, h.guests.AccessibleIDs, append(links.GuestIDs, links.HostIDs...)) ||
 		!requireLinkable(w, r, h.sponsorships.AccessibleIDs, links.SponsorshipIDs) {
 		return
@@ -573,48 +589,66 @@ func formatIntSlice(nums []int) string {
 	return strings.Join(parts, ", ")
 }
 
-func (h *EpisodeHandler) editData(r *http.Request, ep *models.Episode, errMsg string) (map[string]any, error) {
+// editData is the edit form for ep. links is what was submitted, when showing the
+// form again with an error; nil loads what is saved.
+//
+// Failed lookups must not be ignored: the form would show nothing selected, and
+// saving it would clear the links.
+func (h *EpisodeHandler) editData(r *http.Request, ep *models.Episode, links *models.EpisodeLinks, errMsg string) (map[string]any, error) {
 	guestAllowed, err := accessCheck(r, h.guests.AccessibleIDs)
 	if err != nil {
 		return nil, err
 	}
-	sponsorAllowed, err := accessCheck(r, h.sponsorships.AccessibleIDs)
+	shows, err := accessibleShows(r, h.shows)
+	if err != nil {
+		return nil, err
+	}
+	sponsorships, err := accessibleSponsorships(r, h.sponsorships)
+	if err != nil {
+		return nil, err
+	}
+	guests, err := h.guests.List()
+	if err != nil {
+		return nil, err
+	}
+	savedHostIDs, err := h.guests.HostIDsForEpisode(ep.ID)
 	if err != nil {
 		return nil, err
 	}
 
-	shows, _ := accessibleShows(r, h.shows)
-	tags, _ := h.tags.TagsForEpisode(ep.ID)
-	var tagNames []string
-	for _, t := range tags {
-		tagNames = append(tagNames, t.Name)
-	}
-	allSp, _ := h.sponsorships.List()
-	linkedSpIDs, _ := h.sponsorships.SponsorshipIDsForEpisode(ep.ID)
-	allG, _ := h.guests.List()
-	linkedGIDs, _ := h.guests.GuestIDsForEpisode(ep.ID)
-	linkedHostIDs, _ := h.guests.HostIDsForEpisode(ep.ID)
-
-	guestItems := guestPickerItems(allG, guestAllowed)
-	hostItems := hostPickerItems(allG, guestAllowed, linkedHostIDs)
-	sponsorItems := make([]pickerItem, 0, len(allSp))
-	for _, s := range allSp {
-		if sponsorAllowed(s.ID) {
-			sponsorItems = append(sponsorItems, pickerItem{ID: s.ID, Name: s.Name})
+	if links == nil {
+		links = &models.EpisodeLinks{HostIDs: savedHostIDs}
+		if links.GuestIDs, err = h.guests.GuestIDsForEpisode(ep.ID); err != nil {
+			return nil, err
 		}
+		if links.SponsorshipIDs, err = h.sponsorships.SponsorshipIDsForEpisode(ep.ID); err != nil {
+			return nil, err
+		}
+		tags, err := h.tags.TagsForEpisode(ep.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range tags {
+			links.TagNames = append(links.TagNames, t.Name)
+		}
+	}
+
+	sponsorItems := make([]pickerItem, 0, len(sponsorships))
+	for _, s := range sponsorships {
+		sponsorItems = append(sponsorItems, pickerItem{ID: s.ID, Name: s.Name})
 	}
 
 	data := map[string]any{
 		"Episode":              ep,
 		"Shows":                shows,
 		"Statuses":             models.Statuses,
-		"Tags":                 strings.Join(tagNames, ", "),
-		"HostItems":            hostItems,
-		"LinkedHostIDs":        linkedHostIDs,
-		"GuestItems":           guestItems,
-		"LinkedGuestIDs":       linkedGIDs,
+		"Tags":                 strings.Join(links.TagNames, ", "),
+		"HostItems":            hostPickerItems(guests, guestAllowed, savedHostIDs),
+		"LinkedHostIDs":        links.HostIDs,
+		"GuestItems":           guestPickerItems(guests, guestAllowed),
+		"LinkedGuestIDs":       links.GuestIDs,
 		"SponsorItems":         sponsorItems,
-		"LinkedSponsorshipIDs": linkedSpIDs,
+		"LinkedSponsorshipIDs": links.SponsorshipIDs,
 	}
 	if errMsg != "" {
 		data["Error"] = errMsg

@@ -192,23 +192,46 @@ func (h *ShowHandler) Edit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	allowed, err := accessCheck(r, h.guests.AccessibleIDs)
+	data, err := h.editData(r, show, nil, "")
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
-	guests, _ := h.guests.List()
-	hostIDs, _ := h.guests.HostIDsForShow(show.ID)
-
-	data := map[string]any{
-		"Show":          show,
-		"HostItems":     hostPickerItems(guests, allowed, hostIDs),
-		"LinkedHostIDs": hostIDs,
-		"IsAdmin":       auth.IsAdmin(auth.UserFromContext(r.Context())),
-	}
 	if err := views.Render(w, r, "shows/edit.html", data); err != nil {
 		serverError(w, r, err)
 	}
+}
+
+// editData is the edit form for show. hostIDs is what was submitted, when showing
+// the form again with an error; nil loads what is saved. As in the episode form,
+// ignoring a failed lookup would lead to the hosts being cleared.
+func (h *ShowHandler) editData(r *http.Request, show *models.Show, hostIDs []int64, errMsg string) (map[string]any, error) {
+	allowed, err := accessCheck(r, h.guests.AccessibleIDs)
+	if err != nil {
+		return nil, err
+	}
+	guests, err := h.guests.List()
+	if err != nil {
+		return nil, err
+	}
+	savedHostIDs, err := h.guests.HostIDsForShow(show.ID)
+	if err != nil {
+		return nil, err
+	}
+	if hostIDs == nil {
+		hostIDs = savedHostIDs
+	}
+
+	data := map[string]any{
+		"Show":          show,
+		"HostItems":     hostPickerItems(guests, allowed, savedHostIDs),
+		"LinkedHostIDs": hostIDs,
+		"IsAdmin":       auth.IsAdmin(auth.UserFromContext(r.Context())),
+	}
+	if errMsg != "" {
+		data["Error"] = errMsg
+	}
+	return data, nil
 }
 
 func (h *ShowHandler) Update(w http.ResponseWriter, r *http.Request) {
@@ -232,29 +255,23 @@ func (h *ShowHandler) Update(w http.ResponseWriter, r *http.Request) {
 	podcastHost := strings.TrimSpace(r.FormValue("podcast_host"))
 	color := r.FormValue("color")
 
+	hostIDs := parseIDs(r.Form["host_ids"])
+
 	if name == "" {
-		allowed, err := accessCheck(r, h.guests.AccessibleIDs)
-		if err != nil {
-			serverError(w, r, err)
-			return
-		}
-		guests, _ := h.guests.List()
-		hostIDs, _ := h.guests.HostIDsForShow(show.ID)
+		show.Description = description
 		show.Website = website
 		show.PodcastHost = podcastHost
 		show.Color = color
-		data := map[string]any{
-			"Show":          show,
-			"Error":         "Name is required",
-			"HostItems":     hostPickerItems(guests, allowed, hostIDs),
-			"LinkedHostIDs": hostIDs,
+		data, err := h.editData(r, show, hostIDs, "Name is required")
+		if err != nil {
+			serverError(w, r, err)
+			return
 		}
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_ = views.Render(w, r, "shows/edit.html", data)
 		return
 	}
 
-	hostIDs := parseIDs(r.Form["host_ids"])
 	if !requireLinkable(w, r, h.guests.AccessibleIDs, hostIDs) {
 		return
 	}

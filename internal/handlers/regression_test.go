@@ -409,3 +409,89 @@ func TestPickerFormsWithoutJS(t *testing.T) {
 		}
 	}
 }
+
+// TestFormsKeepInputOnError submits each form with something the server rejects
+// and checks that everything typed is still there.
+func TestFormsKeepInputOnError(t *testing.T) {
+	loadViews(t)
+	db := newHandlerTestDB(t)
+	f := newScopeFixture(t, db)
+	mustExecH(t, db, `UPDATE episodes SET episode_number = 7`)
+	ep2 := mustExecH(t, db, `INSERT INTO episodes (show_id, title) VALUES (?, 'second')`, f.mine)
+	epH := newEpisodeHandler(t, db)
+	showH := NewShowHandler(models.NewShowStore(db), models.NewEpisodeStore(db), models.NewGuestStore(db), t.TempDir())
+	spH := NewSponsorshipHandler(models.NewSponsorshipStore(db), models.NewEpisodeStore(db), t.TempDir())
+
+	ticked := func(field string, id int64) string {
+		return `name="` + field + `" value="` + itoa(id) + `" checked`
+	}
+	episode := map[string][]string{
+		"title": {"TITLE"}, "show_id": {itoa(f.mine)}, "status": {"edited"}, "episode_number": {"7"},
+		"publish_date": {"2027-01-02"}, "description": {"DESC"}, "script": {"SCRIPT"}, "tags": {"TAG"}, "show_notes": {"NOTES"},
+		"guest_ids": {itoa(f.freeGuest)}, "host_ids": {itoa(f.adminGuest)}, "sponsorship_ids": {itoa(f.freeSponsor)},
+	}
+	typed := []string{"already exists", "TITLE", `value="edited" selected`, `value="7"`, `value="2027-01-02"`, "DESC", "SCRIPT", "TAG", "NOTES"}
+	sponsor := map[string][]string{
+		"name": {" "}, "description": {"DESC"}, "script": {"SCRIPT"}, "cpm": {"12.5"}, "average_listens": {"345"},
+		"total_cost": {"678"}, "drop_date": {"2027-01-02"}, "payment_due_date": {"2027-03-04"},
+	}
+	sponsorTyped := []string{"Name is required", "DESC", "SCRIPT", `value="12.50"`, `value="345"`, `value="678.00"`, `value="2027-01-02"`, `value="2027-03-04"`}
+
+	for _, tc := range []struct {
+		name   string
+		save   http.HandlerFunc
+		id     string
+		fields map[string][]string
+		want   []string
+	}{
+		{"new episode", epH.Create, "", episode, typed},
+		{"edit episode", epH.Update, itoa(ep2), episode, append(typed,
+			ticked("guest_ids", f.freeGuest), ticked("host_ids", f.adminGuest), ticked("sponsorship_ids", f.freeSponsor))},
+		{"new sponsorship", spH.Create, "", sponsor, sponsorTyped},
+		{"edit sponsorship", spH.Update, itoa(f.freeSponsor), sponsor, sponsorTyped},
+		{"edit show", showH.Update, itoa(f.mine), map[string][]string{
+			"name": {" "}, "description": {"DESC"}, "website": {"https://w.test"}, "podcast_host": {"PHOST"}, "host_ids": {itoa(f.freeGuest)},
+		}, []string{"Name is required", "DESC", "https://w.test", "PHOST", ticked("host_ids", f.freeGuest)}},
+	} {
+		rr := httptest.NewRecorder()
+		tc.save(rr, adminRequest(tc.fields, tc.id))
+		if rr.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: status = %d, want 422", tc.name, rr.Code)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(rr.Body.String(), want) {
+				t.Errorf("%s: %q is gone", tc.name, want)
+			}
+		}
+	}
+}
+
+// TestEditFormsRefuseFailedLookups breaks the lookup of current links: showing the
+// form with none selected would clear them on the next save.
+func TestEditFormsRefuseFailedLookups(t *testing.T) {
+	loadViews(t)
+	for _, table := range []string{"episode_guests", "episode_sponsorships", "episode_tags", "show_hosts", "user_shows"} {
+		db := newHandlerTestDB(t)
+		f := newScopeFixture(t, db)
+		guests, shows, users := models.NewGuestStore(db), models.NewShowStore(db), models.NewUserStore(db)
+		form, id := newEpisodeHandler(t, db).Edit, f.myEp
+		switch table {
+		case "show_hosts":
+			form, id = NewShowHandler(shows, models.NewEpisodeStore(db), guests, t.TempDir()).Edit, f.mine
+		case "user_shows":
+			form, id = NewAdminHandler(nil, db, users, guests, shows, nil, t.TempDir()).UserShowsForm, 2
+		}
+		get := func() int {
+			rr := httptest.NewRecorder()
+			form(rr, asRoute(adminRequest(nil, itoa(id)), http.MethodGet))
+			return rr.Code
+		}
+		if code := get(); code != http.StatusOK {
+			t.Fatalf("%s intact: status = %d, want 200", table, code)
+		}
+		mustExecH(t, db, `DROP TABLE `+table)
+		if code := get(); code != http.StatusInternalServerError {
+			t.Errorf("%s broken: status = %d, want 500", table, code)
+		}
+	}
+}

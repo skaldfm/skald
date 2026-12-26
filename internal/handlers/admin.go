@@ -255,7 +255,12 @@ func (h *AdminHandler) UserShowsForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	assignedIDs, _ := h.users.ShowIDsForUser(id)
+	assignedIDs, err := h.users.ShowIDsForUser(id)
+	if err != nil {
+		// Showing none as assigned would clear them on the next save
+		serverError(w, r, err)
+		return
+	}
 	showItems := make([]pickerItem, len(allShows))
 	for i, s := range allShows {
 		showItems[i] = pickerItem{ID: s.ID, Name: s.Name}

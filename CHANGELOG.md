@@ -4,6 +4,10 @@ All notable changes to Skald will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **Forms keep what you typed when they come back with an error.** A taken episode number cleared the script, show notes, tags and dates of a new episode, and undid tag, host, guest and sponsor changes on an existing one. Sponsorship and show forms lost fields too. Chosen files still have to be picked again.
+- If loading the current hosts, guests, sponsors or show access fails, the edit page now shows an error. It showed none selected, so saving would have cleared them.
+
 ### Changed
 - Updated chi to 5.5.0. Skald did not use the function affected by CVE-2026-114437.
 
