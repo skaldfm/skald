@@ -1,5 +1,6 @@
-# CSS build stage
-FROM node:22-alpine AS css
+# CSS build stage. Always on the build machine's own architecture: the output is the
+# same for every platform, and npm can crash and hang under QEMU emulation.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS css
 WORKDIR /build
 # Pinned Tailwind toolchain (package.json) so the generated CSS is reproducible
 # rather than tracking whatever "latest" resolves to at build time.
