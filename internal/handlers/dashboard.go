@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"sort"
 
-	"github.com/skaldfm/skald/internal/auth"
 	"github.com/skaldfm/skald/internal/models"
 	"github.com/skaldfm/skald/internal/views"
 )
@@ -45,14 +44,8 @@ func (h *DashboardHandler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Scope the guest count to the user's shows, consistent with the rest of
-	// the dashboard (admins get all).
-	var guests []models.Guest
-	if showIDs := auth.AccessibleShowIDs(r.Context()); showIDs == nil {
-		guests, err = h.guests.List()
-	} else {
-		guests, err = h.guests.ListByShowIDs(showIDs)
-	}
+	// Count the same guests the People list shows
+	guests, err := accessibleGuests(r, h.guests)
 	if err != nil {
 		serverError(w, r, err)
 		return

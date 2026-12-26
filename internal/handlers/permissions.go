@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/skaldfm/skald/internal/auth"
 	"github.com/skaldfm/skald/internal/models"
@@ -54,21 +55,41 @@ func requireShowEdit(w http.ResponseWriter, r *http.Request, showID int64) bool 
 // Linking a guest or sponsorship to an episode is what grants a show's users
 // access to it, so both the pickers and the submitted IDs must be checked —
 // otherwise linking someone else's record is a way to gain access to it.
-func accessCheck(r *http.Request, list func([]int64) (map[int64]bool, error)) (func(int64) bool, error) {
+func accessCheck(r *http.Request, list func(int64, []int64) (map[int64]bool, error)) (func(int64) bool, error) {
 	showIDs := auth.AccessibleShowIDs(r.Context())
 	if showIDs == nil {
 		return func(int64) bool { return true }, nil
 	}
-	allowed, err := list(showIDs)
+	allowed, err := list(auth.UserFromContext(r.Context()).ID, showIDs)
 	if err != nil {
 		return nil, err
 	}
 	return func(id int64) bool { return allowed[id] }, nil
 }
 
+// accessibleGuests returns the guests the user may see (admin gets all).
+func accessibleGuests(r *http.Request, store *models.GuestStore) ([]models.Guest, error) {
+	allowed, err := accessCheck(r, store.AccessibleIDs)
+	if err != nil {
+		return nil, err
+	}
+	guests, err := store.List()
+	return slices.DeleteFunc(guests, func(g models.Guest) bool { return !allowed(g.ID) }), err
+}
+
+// accessibleSponsorships returns the sponsorships the user may see (admin gets all).
+func accessibleSponsorships(r *http.Request, store *models.SponsorshipStore) ([]models.Sponsorship, error) {
+	allowed, err := accessCheck(r, store.AccessibleIDs)
+	if err != nil {
+		return nil, err
+	}
+	sponsorships, err := store.List()
+	return slices.DeleteFunc(sponsorships, func(sp models.Sponsorship) bool { return !allowed(sp.ID) }), err
+}
+
 // requireLinkable writes an error and returns false unless the user may link
 // every one of ids.
-func requireLinkable(w http.ResponseWriter, r *http.Request, list func([]int64) (map[int64]bool, error), ids []int64) bool {
+func requireLinkable(w http.ResponseWriter, r *http.Request, list func(int64, []int64) (map[int64]bool, error), ids []int64) bool {
 	allowed, err := accessCheck(r, list)
 	if err != nil {
 		serverError(w, r, err)

@@ -85,59 +85,11 @@ func (s *GuestStore) ListHosts() ([]Guest, error) {
 	return guests, rows.Err()
 }
 
-// ListByShowIDs returns guests linked to episodes in the given shows
-// (via episode_guests) or designated as show hosts (via show_hosts).
-func (s *GuestStore) ListByShowIDs(showIDs []int64) ([]Guest, error) {
-	if len(showIDs) == 0 {
-		return nil, nil
-	}
-	placeholders := "?" + strings.Repeat(",?", len(showIDs)-1)
-	query := fmt.Sprintf(`SELECT DISTINCT g.id, g.name, g.email, g.bio, g.website, g.company, g.podcast,
-		g.twitter, g.instagram, g.linkedin, g.mastodon, g.image, g.is_host, g.created_at, g.updated_at
-		FROM guests g
-		WHERE g.id IN (
-			SELECT eg.guest_id FROM episode_guests eg
-			JOIN episodes e ON e.id = eg.episode_id
-			WHERE e.show_id IN (%s)
-			UNION
-			SELECT sh.guest_id FROM show_hosts sh
-			WHERE sh.show_id IN (%s)
-		)
-		ORDER BY g.name`, placeholders, placeholders)
-
-	args := make([]any, 0, len(showIDs)*2)
-	for _, id := range showIDs {
-		args = append(args, id)
-	}
-	for _, id := range showIDs {
-		args = append(args, id)
-	}
-
-	rows, err := s.db.Query(query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("listing guests by show IDs: %w", err)
-	}
-	defer rows.Close()
-
-	var guests []Guest
-	for rows.Next() {
-		var g Guest
-		if err := rows.Scan(&g.ID, &g.Name, &g.Email, &g.Bio, &g.Website,
-			&g.Company, &g.Podcast, &g.Twitter, &g.Instagram, &g.LinkedIn, &g.Mastodon,
-			&g.Image, &g.IsHost, &g.CreatedAt, &g.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scanning guest: %w", err)
-		}
-		guests = append(guests, g)
-	}
-	return guests, rows.Err()
-}
-
-// AccessibleToShows reports whether a guest is visible to a user limited to
-// showIDs. A guest is accessible if it is linked to an episode in one of those
-// shows or is a host of one of them, or if it is an orphan (not linked to any
-// episode and not a host of any show) — orphans stay visible so that a
-// just-created, not-yet-linked guest can be viewed and edited by its creator.
-func (s *GuestStore) AccessibleToShows(guestID int64, showIDs []int64) (bool, error) {
+// AccessibleTo reports whether a guest is visible to a user limited to showIDs.
+// A guest is accessible if it is linked to an episode in one of those shows or is
+// a host of one of them. One that is linked to nothing is accessible only to the
+// user who created it, so they can view, edit and link it.
+func (s *GuestStore) AccessibleTo(guestID, userID int64, showIDs []int64) (bool, error) {
 	if len(showIDs) > 0 {
 		ph := "?" + strings.Repeat(",?", len(showIDs)-1)
 		q := fmt.Sprintf(`SELECT EXISTS(
@@ -163,20 +115,21 @@ func (s *GuestStore) AccessibleToShows(guestID int64, showIDs []int64) (bool, er
 		}
 	}
 
-	var linked bool
+	var ownUnlinked bool
 	if err := s.db.QueryRow(`SELECT EXISTS(
-		SELECT 1 FROM episode_guests WHERE guest_id = ?
-		UNION
-		SELECT 1 FROM show_hosts WHERE guest_id = ?)`, guestID, guestID).Scan(&linked); err != nil {
-		return false, fmt.Errorf("checking guest links: %w", err)
+		SELECT 1 FROM guests WHERE id = ? AND created_by = ?
+			AND id NOT IN (SELECT guest_id FROM episode_guests)
+			AND id NOT IN (SELECT guest_id FROM show_hosts))`, guestID, userID).Scan(&ownUnlinked); err != nil {
+		return false, fmt.Errorf("checking guest creator: %w", err)
 	}
-	return !linked, nil // accessible only if orphaned
+	return ownUnlinked, nil
 }
 
-// AccessibleIDs returns every guest ID that AccessibleToShows would allow for a
-// user limited to showIDs.
-func (s *GuestStore) AccessibleIDs(showIDs []int64) (map[int64]bool, error) {
-	ph, args := inList(showIDs)
+// AccessibleIDs returns every guest ID that AccessibleTo would allow for a user
+// limited to showIDs.
+func (s *GuestStore) AccessibleIDs(userID int64, showIDs []int64) (map[int64]bool, error) {
+	ph, shows := inList(showIDs)
+	args := append(append(shows, shows...), userID)
 	ids, err := queryIDSet(s.db, fmt.Sprintf(`
 		SELECT eg.guest_id FROM episode_guests eg JOIN episodes e ON e.id = eg.episode_id
 			WHERE e.show_id IN (%s)
@@ -184,8 +137,9 @@ func (s *GuestStore) AccessibleIDs(showIDs []int64) (map[int64]bool, error) {
 		SELECT guest_id FROM show_hosts WHERE show_id IN (%s)
 		UNION
 		SELECT id FROM guests
-			WHERE id NOT IN (SELECT guest_id FROM episode_guests)
-			AND id NOT IN (SELECT guest_id FROM show_hosts)`, ph, ph), append(args, args...)...)
+			WHERE created_by = ?
+			AND id NOT IN (SELECT guest_id FROM episode_guests)
+			AND id NOT IN (SELECT guest_id FROM show_hosts)`, ph, ph), args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing accessible guest IDs: %w", err)
 	}
@@ -210,11 +164,12 @@ func (s *GuestStore) Get(id int64) (*Guest, error) {
 	return &g, nil
 }
 
-func (s *GuestStore) Create(g *Guest) (*Guest, error) {
+// Create adds a guest. createdBy is the user who can see it until it is linked.
+func (s *GuestStore) Create(g *Guest, createdBy int64) (*Guest, error) {
 	result, err := s.db.Exec(`INSERT INTO guests (name, email, bio, website, company, podcast,
-		twitter, instagram, linkedin, mastodon, image, is_host) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		twitter, instagram, linkedin, mastodon, image, is_host, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		g.Name, g.Email, g.Bio, g.Website, g.Company, g.Podcast,
-		g.Twitter, g.Instagram, g.LinkedIn, g.Mastodon, g.Image, g.IsHost)
+		g.Twitter, g.Instagram, g.LinkedIn, g.Mastodon, g.Image, g.IsHost, createdBy)
 	if err != nil {
 		return nil, fmt.Errorf("creating guest: %w", err)
 	}

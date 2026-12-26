@@ -37,8 +37,15 @@ func mustExec(t *testing.T, db *sql.DB, query string, args ...any) int64 {
 	return id
 }
 
-func TestGuestAccessibleToShows(t *testing.T) {
+// addUsers creates users 1 and 2.
+func addUsers(t *testing.T, db *sql.DB) {
+	t.Helper()
+	mustExec(t, db, `INSERT INTO users (id, email) VALUES (1, 'one@example.com'), (2, 'two@example.com')`)
+}
+
+func TestGuestAccessibleTo(t *testing.T) {
 	db := newTestDB(t)
+	addUsers(t, db)
 
 	show1 := mustExec(t, db, `INSERT INTO shows (name) VALUES ('Show 1')`)
 	show2 := mustExec(t, db, `INSERT INTO shows (name) VALUES ('Show 2')`)
@@ -47,7 +54,9 @@ func TestGuestAccessibleToShows(t *testing.T) {
 
 	gLinked1 := mustExec(t, db, `INSERT INTO guests (name) VALUES ('Linked to show1')`)
 	gLinked2 := mustExec(t, db, `INSERT INTO guests (name) VALUES ('Linked to show2')`)
-	gOrphan := mustExec(t, db, `INSERT INTO guests (name) VALUES ('Orphan')`)
+	gOwn := mustExec(t, db, `INSERT INTO guests (name, created_by) VALUES ('Own', 1)`)
+	gOthers := mustExec(t, db, `INSERT INTO guests (name, created_by) VALUES ('Someone else''s', 2)`)
+	gUnknown := mustExec(t, db, `INSERT INTO guests (name) VALUES ('From before creators were recorded')`)
 	gHost1 := mustExec(t, db, `INSERT INTO guests (name, is_host) VALUES ('Host of show1', 1)`)
 
 	mustExec(t, db, `INSERT INTO episode_guests (episode_id, guest_id, role) VALUES (?, ?, 'guest')`, ep1, gLinked1)
@@ -64,29 +73,31 @@ func TestGuestAccessibleToShows(t *testing.T) {
 	}{
 		{"linked to in-scope show", gLinked1, true},
 		{"linked only to other show", gLinked2, false},
-		{"orphan is visible", gOrphan, true},
+		{"unlinked, own", gOwn, true},
+		{"unlinked, someone else's", gOthers, false},
+		{"unlinked, no known creator", gUnknown, false},
 		{"host of in-scope show", gHost1, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := store.AccessibleToShows(tc.guestID, scope)
+			got, err := store.AccessibleTo(tc.guestID, 1, scope)
 			if err != nil {
-				t.Fatalf("AccessibleToShows: %v", err)
+				t.Fatalf("AccessibleTo: %v", err)
 			}
 			if got != tc.want {
-				t.Errorf("AccessibleToShows(%d, %v) = %v, want %v", tc.guestID, scope, got, tc.want)
+				t.Errorf("AccessibleTo(%d, 1, %v) = %v, want %v", tc.guestID, scope, got, tc.want)
 			}
 		})
 	}
 
-	// A user assigned to no shows sees only orphans.
-	t.Run("no shows sees only orphan", func(t *testing.T) {
+	// A user assigned to no shows sees only their own unlinked guests.
+	t.Run("no shows sees only own unlinked", func(t *testing.T) {
 		empty := []int64{}
-		if ok, _ := store.AccessibleToShows(gLinked1, empty); ok {
+		if ok, _ := store.AccessibleTo(gLinked1, 1, empty); ok {
 			t.Error("linked guest should not be accessible to a user with no shows")
 		}
-		if ok, _ := store.AccessibleToShows(gOrphan, empty); !ok {
-			t.Error("orphan guest should be accessible to a user with no shows")
+		if ok, _ := store.AccessibleTo(gOwn, 1, empty); !ok {
+			t.Error("own unlinked guest should be accessible to a user with no shows")
 		}
 	})
 }
@@ -198,8 +209,9 @@ func TestEpisodeSaveIsAtomic(t *testing.T) {
 	}
 }
 
-func TestSponsorshipAccessibleToShows(t *testing.T) {
+func TestSponsorshipAccessibleTo(t *testing.T) {
 	db := newTestDB(t)
+	addUsers(t, db)
 
 	show1 := mustExec(t, db, `INSERT INTO shows (name) VALUES ('Show 1')`)
 	show2 := mustExec(t, db, `INSERT INTO shows (name) VALUES ('Show 2')`)
@@ -208,7 +220,9 @@ func TestSponsorshipAccessibleToShows(t *testing.T) {
 
 	spLinked1 := mustExec(t, db, `INSERT INTO sponsorships (name) VALUES ('Sponsor of show1')`)
 	spLinked2 := mustExec(t, db, `INSERT INTO sponsorships (name) VALUES ('Sponsor of show2')`)
-	spOrphan := mustExec(t, db, `INSERT INTO sponsorships (name) VALUES ('Orphan sponsor')`)
+	spOwn := mustExec(t, db, `INSERT INTO sponsorships (name, created_by) VALUES ('Own', 1)`)
+	spOthers := mustExec(t, db, `INSERT INTO sponsorships (name, created_by) VALUES ('Someone else''s', 2)`)
+	spUnknown := mustExec(t, db, `INSERT INTO sponsorships (name) VALUES ('From before creators were recorded')`)
 
 	mustExec(t, db, `INSERT INTO episode_sponsorships (episode_id, sponsorship_id) VALUES (?, ?)`, ep1, spLinked1)
 	mustExec(t, db, `INSERT INTO episode_sponsorships (episode_id, sponsorship_id) VALUES (?, ?)`, ep2, spLinked2)
@@ -223,35 +237,39 @@ func TestSponsorshipAccessibleToShows(t *testing.T) {
 	}{
 		{"linked to in-scope show", spLinked1, true},
 		{"linked only to other show", spLinked2, false},
-		{"orphan is visible", spOrphan, true},
+		{"unlinked, own", spOwn, true},
+		{"unlinked, someone else's", spOthers, false},
+		{"unlinked, no known creator", spUnknown, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := store.AccessibleToShows(tc.spID, scope)
+			got, err := store.AccessibleTo(tc.spID, 1, scope)
 			if err != nil {
-				t.Fatalf("AccessibleToShows: %v", err)
+				t.Fatalf("AccessibleTo: %v", err)
 			}
 			if got != tc.want {
-				t.Errorf("AccessibleToShows(%d, %v) = %v, want %v", tc.spID, scope, got, tc.want)
+				t.Errorf("AccessibleTo(%d, 1, %v) = %v, want %v", tc.spID, scope, got, tc.want)
 			}
 		})
 	}
 }
 
-// TestAccessibleIDsMatchesAccessibleToShows pins the bulk lookup to the single
+// TestAccessibleIDsMatchesAccessibleTo pins the bulk lookup to the single
 // one, since the same rule is written in both queries.
-func TestAccessibleIDsMatchesAccessibleToShows(t *testing.T) {
+func TestAccessibleIDsMatchesAccessibleTo(t *testing.T) {
 	db := newTestDB(t)
+	addUsers(t, db)
 	var shows, eps []int64
 	for range 2 {
 		s := mustExec(t, db, `INSERT INTO shows (name) VALUES ('S')`)
 		shows = append(shows, s)
 		eps = append(eps, mustExec(t, db, `INSERT INTO episodes (show_id, title) VALUES (?, 'E')`, s))
 	}
-	// IDs 1-5: unlinked, first show, second show, both, second show's host.
-	for range 5 {
-		mustExec(t, db, `INSERT INTO guests (name) VALUES ('G')`)
-		mustExec(t, db, `INSERT INTO sponsorships (name) VALUES ('Sp')`)
+	// IDs 1-7: unlinked, first show, second show, both, second show's host, and
+	// two more unlinked. The creators vary, and matter only for unlinked ones.
+	for _, creator := range []any{1, 2, 1, nil, 1, 2, nil} {
+		mustExec(t, db, `INSERT INTO guests (name, created_by) VALUES ('G', ?)`, creator)
+		mustExec(t, db, `INSERT INTO sponsorships (name, created_by) VALUES ('Sp', ?)`, creator)
 	}
 	for _, l := range [][2]int64{{eps[0], 2}, {eps[1], 3}, {eps[0], 4}, {eps[1], 4}} {
 		mustExec(t, db, `INSERT INTO episode_guests (episode_id, guest_id) VALUES (?, ?)`, l[0], l[1])
@@ -262,23 +280,25 @@ func TestAccessibleIDsMatchesAccessibleToShows(t *testing.T) {
 	guests, sponsors := NewGuestStore(db), NewSponsorshipStore(db)
 	for _, scope := range [][]int64{{}, {shows[0]}, {shows[1]}, shows} {
 		for name, s := range map[string]struct {
-			one func(int64, []int64) (bool, error)
-			all func([]int64) (map[int64]bool, error)
+			one func(int64, int64, []int64) (bool, error)
+			all func(int64, []int64) (map[int64]bool, error)
 		}{
-			"guests":   {guests.AccessibleToShows, guests.AccessibleIDs},
-			"sponsors": {sponsors.AccessibleToShows, sponsors.AccessibleIDs},
+			"guests":   {guests.AccessibleTo, guests.AccessibleIDs},
+			"sponsors": {sponsors.AccessibleTo, sponsors.AccessibleIDs},
 		} {
-			all, err := s.all(scope)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for id := int64(1); id <= 5; id++ {
-				one, err := s.one(id, scope)
+			for user := int64(1); user <= 2; user++ {
+				all, err := s.all(user, scope)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if all[id] != one {
-					t.Errorf("%s %d, scope %v: AccessibleIDs = %v, AccessibleToShows = %v", name, id, scope, all[id], one)
+				for id := int64(1); id <= 7; id++ {
+					one, err := s.one(id, user, scope)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if all[id] != one {
+						t.Errorf("%s %d, user %d, scope %v: AccessibleIDs = %v, AccessibleTo = %v", name, id, user, scope, all[id], one)
+					}
 				}
 			}
 		}

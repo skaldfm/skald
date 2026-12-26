@@ -189,7 +189,8 @@ func (h *AdminHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := h.users.Create(email, displayName, hash, role); err != nil {
+	user, err := h.users.Create(email, displayName, hash, role)
+	if err != nil {
 		serverError(w, r, err)
 		return
 	}
@@ -197,7 +198,7 @@ func (h *AdminHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	_, _ = h.guests.Create(&models.Guest{
 		Name:  displayName,
 		Email: email,
-	})
+	}, user.ID) // their own entry, so they can see it too
 
 	http.Redirect(w, r, "/admin/users", http.StatusSeeOther)
 }

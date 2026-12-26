@@ -39,13 +39,7 @@ func (h *GuestHandler) Routes() chi.Router {
 func (h *GuestHandler) List(w http.ResponseWriter, r *http.Request) {
 	showIDs := auth.AccessibleShowIDs(r.Context())
 
-	var guests []models.Guest
-	var err error
-	if showIDs == nil {
-		guests, err = h.store.List()
-	} else {
-		guests, err = h.store.ListByShowIDs(showIDs)
-	}
+	guests, err := accessibleGuests(r, h.store)
 	if err != nil {
 		serverError(w, r, err)
 		return
@@ -105,7 +99,7 @@ func (h *GuestHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	guest, err := h.store.Create(g)
+	guest, err := h.store.Create(g, auth.UserFromContext(r.Context()).ID)
 	if err != nil {
 		serverError(w, r, err)
 		return
@@ -302,7 +296,7 @@ func (h *GuestHandler) getGuest(w http.ResponseWriter, r *http.Request) (*models
 	// Scope to the user's shows. showIDs == nil means admin (all access).
 	// 404 (not 403) so a guest outside the user's shows can't be enumerated.
 	if showIDs := auth.AccessibleShowIDs(r.Context()); showIDs != nil {
-		ok, err := h.store.AccessibleToShows(guest.ID, showIDs)
+		ok, err := h.store.AccessibleTo(guest.ID, auth.UserFromContext(r.Context()).ID, showIDs)
 		if err != nil {
 			serverError(w, r, err)
 			return nil, err

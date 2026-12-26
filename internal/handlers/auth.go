@@ -164,7 +164,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	_, _ = h.guests.Create(&models.Guest{
 		Name:  displayName,
 		Email: email,
-	})
+	}, user.ID)
 
 	if err := auth.StartSession(r.Context(), h.session, user); err != nil {
 		serverError(w, r, err)
@@ -350,7 +350,7 @@ func (h *AuthHandler) Setup(w http.ResponseWriter, r *http.Request) {
 		Name:   displayName,
 		Email:  email,
 		IsHost: true,
-	})
+	}, user.ID)
 
 	// Log the new user in
 	if err := auth.StartSession(r.Context(), h.session, user); err != nil {

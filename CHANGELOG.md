@@ -8,8 +8,12 @@ All notable changes to Skald will be documented in this file.
 - **Backups include uploaded files.** Each backup snapshots `data/uploads/` using hard links, and restoring brings back the database and files together. Backups made before this version still restore the database only.
 
 ### Security
-- Changing your password now reliably ends every other session. A request already in progress could bring one back, and a copied cookie from the browser you made the change in kept working. **Everyone has to log in again once after upgrading.**
+- **People and sponsors that aren't linked to a show are now visible only to whoever created them, and admins.** Any logged-in user could open them by ID, and editors could change or delete them. Existing unlinked ones have no recorded creator, so only admins see them until they are linked (migration 018).
+- Changing your password now reliably ends every other session. A request already in progress could bring one back, and a copied cookie from the browser you made the change in kept working.
 - Saving a profile while an admin changes that user's role no longer restores the old role.
+
+### Fixed
+- The People and Sponsors lists, and the dashboard's guest count, include the unlinked ones you created.
 
 ## [0.4.2] - 2026-12-26
 

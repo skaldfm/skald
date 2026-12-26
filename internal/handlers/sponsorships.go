@@ -40,15 +40,7 @@ func (h *SponsorshipHandler) Routes() chi.Router {
 }
 
 func (h *SponsorshipHandler) List(w http.ResponseWriter, r *http.Request) {
-	showIDs := auth.AccessibleShowIDs(r.Context())
-
-	var sponsorships []models.Sponsorship
-	var err error
-	if showIDs == nil {
-		sponsorships, err = h.store.List()
-	} else {
-		sponsorships, err = h.store.ListByShowIDs(showIDs)
-	}
+	sponsorships, err := accessibleSponsorships(r, h.store)
 	if err != nil {
 		serverError(w, r, err)
 		return
@@ -100,7 +92,7 @@ func (h *SponsorshipHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sp, err := h.store.Create(name)
+	sp, err := h.store.Create(name, auth.UserFromContext(r.Context()).ID)
 	if err != nil {
 		serverError(w, r, err)
 		return
@@ -280,7 +272,7 @@ func (h *SponsorshipHandler) getSponsorship(w http.ResponseWriter, r *http.Reque
 	// Scope to the user's shows. showIDs == nil means admin (all access).
 	// 404 (not 403) so a sponsorship outside the user's shows can't be enumerated.
 	if showIDs := auth.AccessibleShowIDs(r.Context()); showIDs != nil {
-		ok, err := h.store.AccessibleToShows(sp.ID, showIDs)
+		ok, err := h.store.AccessibleTo(sp.ID, auth.UserFromContext(r.Context()).ID, showIDs)
 		if err != nil {
 			serverError(w, r, err)
 			return nil, err

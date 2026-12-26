@@ -32,12 +32,14 @@ func countH(t *testing.T, db *sql.DB, q string, args ...any) int {
 type scopeFixture struct {
 	mine, other, myEp                   int64
 	otherGuest, otherHost, otherSponsor int64
-	freeGuest, freeSponsor              int64 // linked to nothing yet
+	freeGuest, freeSponsor              int64 // unlinked, created by the editor
+	adminGuest, adminSponsor            int64 // unlinked, created by the admin
 }
 
 func newScopeFixture(t *testing.T, db *sql.DB) scopeFixture {
 	t.Helper()
 	var f scopeFixture
+	mustExecH(t, db, `INSERT INTO users (id, email, role) VALUES (1, 'admin@example.com', 'admin'), (2, 'editor@example.com', 'editor')`)
 	f.mine = mustExecH(t, db, `INSERT INTO shows (name) VALUES ('Mine')`)
 	f.other = mustExecH(t, db, `INSERT INTO shows (name) VALUES ('Other')`)
 	f.myEp = mustExecH(t, db, `INSERT INTO episodes (show_id, title) VALUES (?, 'mine')`, f.mine)
@@ -45,8 +47,10 @@ func newScopeFixture(t *testing.T, db *sql.DB) scopeFixture {
 	f.otherGuest = mustExecH(t, db, `INSERT INTO guests (name) VALUES ('OtherGuest')`)
 	f.otherHost = mustExecH(t, db, `INSERT INTO guests (name, is_host) VALUES ('OtherHost', 1)`)
 	f.otherSponsor = mustExecH(t, db, `INSERT INTO sponsorships (name) VALUES ('OtherSponsor')`)
-	f.freeGuest = mustExecH(t, db, `INSERT INTO guests (name, is_host) VALUES ('FreeGuest', 1)`)
-	f.freeSponsor = mustExecH(t, db, `INSERT INTO sponsorships (name) VALUES ('FreeSponsor')`)
+	f.freeGuest = mustExecH(t, db, `INSERT INTO guests (name, is_host, created_by) VALUES ('FreeGuest', 1, 2)`)
+	f.freeSponsor = mustExecH(t, db, `INSERT INTO sponsorships (name, created_by) VALUES ('FreeSponsor', 2)`)
+	f.adminGuest = mustExecH(t, db, `INSERT INTO guests (name, is_host, created_by) VALUES ('AdminGuest', 1, 1)`)
+	f.adminSponsor = mustExecH(t, db, `INSERT INTO sponsorships (name, created_by) VALUES ('AdminSponsor', 1)`)
 	mustExecH(t, db, `INSERT INTO episode_guests (episode_id, guest_id) VALUES (?, ?)`, otherEp, f.otherGuest)
 	mustExecH(t, db, `INSERT INTO show_hosts (show_id, guest_id) VALUES (?, ?)`, f.other, f.otherHost)
 	mustExecH(t, db, `INSERT INTO episode_sponsorships (episode_id, sponsorship_id) VALUES (?, ?)`, otherEp, f.otherSponsor)
@@ -76,15 +80,19 @@ func TestEpisodeUpdateRejectsOutOfScopeLinks(t *testing.T) {
 		return rr.Code
 	}
 
-	for field, id := range map[string]int64{
-		"guest_ids": f.otherGuest, "host_ids": f.otherHost, "sponsorship_ids": f.otherSponsor,
+	for _, tc := range []struct {
+		field string
+		id    int64
+	}{
+		{"guest_ids", f.otherGuest}, {"host_ids", f.otherHost}, {"sponsorship_ids", f.otherSponsor},
+		{"guest_ids", f.adminGuest}, {"sponsorship_ids", f.adminSponsor},
 	} {
-		if code := update(field, id, false); code != http.StatusForbidden || links() != 0 {
-			t.Errorf("editor, other show's %s: status = %d links = %d, want 403 and none", field, code, links())
+		if code := update(tc.field, tc.id, false); code != http.StatusForbidden || links() != 0 {
+			t.Errorf("editor, %s %d: status = %d links = %d, want 403 and none", tc.field, tc.id, code, links())
 		}
 	}
-	// Unlinked records stay usable, or an editor couldn't add a guest they just
-	// created. Admins are unrestricted.
+	// Their own unlinked records are usable, or an editor couldn't add a guest they
+	// just created. Admins are unrestricted.
 	if code := update("guest_ids", f.freeGuest, false); code != http.StatusSeeOther || links() != 1 {
 		t.Errorf("editor, unlinked guest: status = %d links = %d, want 303 and 1", code, links())
 	}
@@ -183,5 +191,59 @@ func TestNextNumberIsScoped(t *testing.T) {
 	}
 	if code, _ := get(f.other, true); code != http.StatusOK {
 		t.Errorf("admin = %d, want 200", code)
+	}
+}
+
+// TestUnlinkedVisibleToCreatorOnly goes through create and view: a new guest or
+// sponsor belongs to whoever made it until it is linked to a show.
+func TestUnlinkedVisibleToCreatorOnly(t *testing.T) {
+	loadViews(t)
+	db := newHandlerTestDB(t)
+	f := newScopeFixture(t, db)
+	mustExecH(t, db, `INSERT INTO users (id, email, role) VALUES (3, 'colleague@example.com', 'editor')`)
+	guests := NewGuestHandler(models.NewGuestStore(db), t.TempDir())
+	sponsors := NewSponsorshipHandler(models.NewSponsorshipStore(db), models.NewEpisodeStore(db), t.TempDir())
+
+	for name, h := range map[string]struct {
+		create, show, list http.HandlerFunc
+		link               string
+	}{
+		"guest":   {guests.Create, guests.Show, guests.List, `INSERT INTO episode_guests (episode_id, guest_id) VALUES (?, ?)`},
+		"sponsor": {sponsors.Create, sponsors.Show, sponsors.List, `INSERT INTO episode_sponsorships (episode_id, sponsorship_id) VALUES (?, ?)`},
+	} {
+		req := asEditor(adminFileRequest(t, map[string]string{"name": "New"}, "unused", "x", "x", "id", ""), f.mine)
+		rr := httptest.NewRecorder()
+		h.create(rr, req)
+		if rr.Code != http.StatusSeeOther {
+			t.Fatalf("create %s: status = %d", name, rr.Code)
+		}
+		loc := rr.Header().Get("Location")
+		id := loc[strings.LastIndex(loc, "/")+1:]
+
+		// view returns the status of the record's page, and checks that the list
+		// agrees with it.
+		view := func(user int64, shows ...int64) int {
+			t.Helper()
+			req := asRoute(adminRequest(nil, id), http.MethodGet)
+			if user != 1 {
+				ctx := auth.WithUser(req.Context(), &models.User{ID: user, Role: "editor"})
+				req = req.WithContext(auth.WithShowIDs(ctx, shows))
+			}
+			rr := httptest.NewRecorder()
+			h.show(rr, req)
+			list := httptest.NewRecorder()
+			h.list(list, req)
+			if listed := strings.Contains(list.Body.String(), `href="`+loc+`"`); listed != (rr.Code == http.StatusOK) {
+				t.Errorf("%s, user %d: listed = %v but its page gives %d", name, user, listed, rr.Code)
+			}
+			return rr.Code
+		}
+		if own, colleague, admin := view(2, f.mine), view(3, f.mine), view(1); own != 200 || colleague != 404 || admin != 200 {
+			t.Errorf("unlinked %s: creator %d, colleague %d, admin %d; want 200 404 200", name, own, colleague, admin)
+		}
+		mustExecH(t, db, h.link, f.myEp, id)
+		if colleague, outsider := view(3, f.mine), view(3, f.other); colleague != 200 || outsider != 404 {
+			t.Errorf("linked %s: same show %d, other show %d; want 200 404", name, colleague, outsider)
+		}
 	}
 }
