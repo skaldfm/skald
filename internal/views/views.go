@@ -104,9 +104,16 @@ func FuncMap() template.FuncMap {
 		"formatFloat":      formatFloat,
 		"contains":         containsInt64,
 		"toJSON":           toJSON,
+		"picker":           picker,
 		"hasPrefix":        strings.HasPrefix,
 		"initial":          initial,
 	}
+}
+
+// picker bundles the arguments of the tag-picker component: the form field name,
+// the items to choose from and the IDs already chosen.
+func picker(name string, items any, selected []int64) map[string]any {
+	return map[string]any{"Name": name, "Items": items, "Selected": selected}
 }
 
 // initial returns the first character of s as an uppercase string, decoding by

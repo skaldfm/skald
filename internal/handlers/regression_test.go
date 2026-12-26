@@ -3,12 +3,14 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -344,6 +346,64 @@ func TestReplacingUploadKeepsHardLinks(t *testing.T) {
 	for path, want := range map[string]string{live: "new", snapshot: "old"} {
 		if got, err := os.ReadFile(path); err != nil || string(got) != want {
 			t.Errorf("%s = %q, %v; want %q", filepath.Base(path), got, err, want)
+		}
+	}
+}
+
+// TestPickerFormsWithoutJS submits each form that has tag pickers the way a
+// browser without JavaScript would: with the checkboxes as the server rendered
+// them. Nothing may be lost, and unticking must still remove.
+func TestPickerFormsWithoutJS(t *testing.T) {
+	loadViews(t)
+	db := newHandlerTestDB(t)
+	f := newScopeFixture(t, db)
+	guests, shows, eps, users := models.NewGuestStore(db), models.NewShowStore(db), models.NewEpisodeStore(db), models.NewUserStore(db)
+	epH := newEpisodeHandler(t, db)
+	showH := NewShowHandler(shows, eps, guests, t.TempDir())
+	adminH := NewAdminHandler(nil, db, users, guests, shows, nil, t.TempDir())
+	mustExecH(t, db, `INSERT INTO episode_guests (episode_id, guest_id, role) VALUES (?, ?, 'guest'), (?, ?, 'host')`, f.myEp, f.freeGuest, f.myEp, f.freeGuest)
+	mustExecH(t, db, `INSERT INTO episode_sponsorships (episode_id, sponsorship_id) VALUES (?, ?)`, f.myEp, f.freeSponsor)
+	mustExecH(t, db, `INSERT INTO show_hosts (show_id, guest_id) VALUES (?, ?)`, f.mine, f.freeGuest)
+	mustExecH(t, db, `INSERT INTO user_shows (user_id, show_id) VALUES (2, ?)`, f.mine)
+
+	ticked := regexp.MustCompile(`<input type="checkbox" name="(\w+_ids)" value="(\d+)" checked>`)
+	for _, tc := range []struct {
+		name       string
+		form, save http.HandlerFunc
+		id         int64
+		fields     map[string][]string
+		count      string
+		want       int
+	}{
+		{"episode", epH.Edit, epH.Update, f.myEp, map[string][]string{"title": {"mine"}, "status": {"idea"}, "show_id": {itoa(f.mine)}},
+			`SELECT (SELECT COUNT(*) FROM episode_guests WHERE episode_id = ?1) + (SELECT COUNT(*) FROM episode_sponsorships WHERE episode_id = ?1)`, 3},
+		{"show", showH.Edit, showH.Update, f.mine, map[string][]string{"name": {"Mine"}},
+			`SELECT COUNT(*) FROM show_hosts WHERE show_id = ?1`, 1},
+		{"user access", adminH.UserShowsForm, adminH.UserShowsSave, 2, map[string][]string{},
+			`SELECT COUNT(*) FROM user_shows WHERE user_id = ?1`, 1},
+	} {
+		page := httptest.NewRecorder()
+		tc.form(page, asRoute(adminRequest(nil, itoa(tc.id)), http.MethodGet))
+
+		submit := func(fields map[string][]string) int {
+			req := adminRequest(fields, itoa(tc.id))
+			_ = req.ParseMultipartForm(1 << 20) // done by middleware in the app
+			rr := httptest.NewRecorder()
+			tc.save(rr, req)
+			if rr.Code != http.StatusSeeOther {
+				t.Fatalf("%s: save status = %d: %s", tc.name, rr.Code, rr.Body)
+			}
+			return countH(t, db, tc.count, tc.id)
+		}
+		withTicked := maps.Clone(tc.fields)
+		for _, m := range ticked.FindAllStringSubmatch(page.Body.String(), -1) {
+			withTicked[m[1]] = append(withTicked[m[1]], m[2])
+		}
+		if got := submit(withTicked); got != tc.want {
+			t.Errorf("%s: %d links after saving unchanged, want %d", tc.name, got, tc.want)
+		}
+		if got := submit(tc.fields); got != 0 {
+			t.Errorf("%s: %d links after unticking everything, want 0", tc.name, got)
 		}
 	}
 }

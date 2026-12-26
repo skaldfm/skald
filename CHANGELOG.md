@@ -2,6 +2,11 @@
 
 All notable changes to Skald will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Saving a form without JavaScript no longer clears its links.** Episodes lost their hosts, guests and sponsors, shows their hosts, and users their show access, also when the picker script failed to load. The pickers now fall back to checkboxes.
+
 ## [0.5.0] - 2026-12-26
 
 Everyone has to log in again once after upgrading. People and sponsors not linked to any show become visible to admins only, until they are linked.

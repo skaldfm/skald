@@ -1,0 +1,16 @@
+{{define "tag-picker"}}
+{{/* tag-picker.js replaces the checkboxes with a searchable picker. Without it they
+     are what submits the selection, so saving doesn't clear it. */}}
+<div class="tag-picker" data-name="{{.Name}}"
+     data-items='{{toJSON .Items}}'
+     data-selected='{{toJSON .Selected}}'>
+    <div class="max-h-48 space-y-1 overflow-auto">
+        {{range .Items}}
+        <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+            <input type="checkbox" name="{{$.Name}}" value="{{.ID}}"{{if contains $.Selected .ID}} checked{{end}}>
+            {{.Name}}
+        </label>
+        {{end}}
+    </div>
+</div>
+{{end}}

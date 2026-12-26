@@ -105,23 +105,17 @@
 
         <div>
             <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Hosts</label>
-            <div class="tag-picker" data-name="host_ids"
-                 data-items='{{toJSON .HostItems}}'
-                 data-selected='{{toJSON .LinkedHostIDs}}'></div>
+            {{template "tag-picker" (picker "host_ids" .HostItems .LinkedHostIDs)}}
         </div>
 
         <div>
             <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Guests</label>
-            <div class="tag-picker" data-name="guest_ids"
-                 data-items='{{toJSON .GuestItems}}'
-                 data-selected='{{toJSON .LinkedGuestIDs}}'></div>
+            {{template "tag-picker" (picker "guest_ids" .GuestItems .LinkedGuestIDs)}}
         </div>
 
         <div>
             <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Sponsors</label>
-            <div class="tag-picker" data-name="sponsorship_ids"
-                 data-items='{{toJSON .SponsorItems}}'
-                 data-selected='{{toJSON .LinkedSponsorshipIDs}}'></div>
+            {{template "tag-picker" (picker "sponsorship_ids" .SponsorItems .LinkedSponsorshipIDs)}}
         </div>
 
         <div>

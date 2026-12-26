@@ -1,8 +1,6 @@
 // Tag picker component — searchable multi-select with chips.
-// Usage:
-//   <div class="tag-picker" data-name="guest_ids"
-//        data-items='[{"id":1,"name":"Alice"},{"id":2,"name":"Bob"}]'
-//        data-selected='[1]'></div>
+// Markup: templates/components/tag-picker.html, which also has the checkboxes that
+// are used when this script doesn't run.
 //
 // Renders: chips for selected items, search input, dropdown results.
 // Submits hidden <input name="guest_ids" value="1"> per selected item.
@@ -27,9 +25,7 @@
     try {
       initPicker(container);
     } catch (err) {
-      // One malformed picker must not prevent the others from initializing,
-      // otherwise their hidden inputs never render and saving silently drops
-      // the user's existing selections.
+      // One malformed picker must not prevent the others from initializing.
       console.error('tag-picker init failed', err, container);
     }
   });

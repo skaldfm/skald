@@ -73,9 +73,7 @@
 
         <div>
             <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Default Hosts</label>
-            <div class="tag-picker" data-name="host_ids"
-                 data-items='{{toJSON .HostItems}}'
-                 data-selected='{{toJSON .LinkedHostIDs}}'></div>
+            {{template "tag-picker" (picker "host_ids" .HostItems .LinkedHostIDs)}}
             <p class="mt-1 text-xs text-gray-400 dark:text-gray-500">Hosts are auto-assigned to new episodes</p>
         </div>
 
