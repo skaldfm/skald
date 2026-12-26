@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -71,19 +72,58 @@ func forceDownload(next http.Handler) http.Handler {
 	})
 }
 
+// maxAnonBodyBytes caps request bodies from clients that aren't logged in, who
+// only ever submit the small login/register/setup forms.
+const maxAnonBodyBytes = 1 << 20
+
 // maxBodyBytes caps the size of request bodies (uploads spool to disk during
 // multipart parsing, so an unbounded body is a disk-exhaustion vector). Applied
-// to methods that carry a body; GETs are untouched.
-func maxBodyBytes(n int64) func(http.Handler) http.Handler {
+// to methods that carry a body; GETs are untouched. Must run after LoadAndSave:
+// the full limit is only granted to logged-in sessions.
+func maxBodyBytes(sm *scs.SessionManager, n int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method {
 			case http.MethodPost, http.MethodPut, http.MethodPatch:
-				r.Body = http.MaxBytesReader(w, r.Body, n)
+				limit := n
+				if sm.GetInt64(r.Context(), "user_id") == 0 {
+					limit = min(n, maxAnonBodyBytes)
+				}
+				r.Body = http.MaxBytesReader(w, r.Body, limit)
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// multipartForm parses multipart bodies up front and removes their temp files
+// once the request is done. net/http normally does that cleanup, but only for the
+// request it created: any middleware calling r.WithContext makes a copy, and a
+// form parsed on the copy is never cleaned up, so every upload too big for memory
+// stayed in the temp dir for good. Must run before csrfProtect, which would
+// otherwise parse the body itself on such a copy.
+func multipartForm(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodPatch {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		err := r.ParseMultipartForm(32 << 20)
+		if r.MultipartForm != nil {
+			defer func() { _ = r.MultipartForm.RemoveAll() }()
+		}
+		var tooLarge *http.MaxBytesError
+		switch {
+		case errors.As(err, &tooLarge):
+			http.Error(w, "Request too large. If you were uploading a file, check that you are still logged in.", http.StatusRequestEntityTooLarge)
+			return
+		case err != nil && !errors.Is(err, http.ErrNotMultipart):
+			http.Error(w, "Malformed form data", http.StatusBadRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // securityHeaders sets response headers that harden the app. nosniff also stops
@@ -168,20 +208,25 @@ func main() {
 	// fresh DB has nothing worth saving, and an up-to-date one is unchanged).
 	// Backing up on every boot instead let a container restart loop push enough
 	// fresh backups through the retention window to evict all real history.
+	// Pruning waits until the migrations succeed, for the same reason: a failing
+	// one exits and is retried on every restart.
 	migrationsFS := assetFS("migrations")
-	if pending, err := database.HasPending(db, migrationsFS); err != nil {
+	pending, err := database.HasPending(db, migrationsFS)
+	if err != nil {
 		slog.Warn("could not check for pending migrations", "err", err)
 	} else if pending {
-		if _, err := backupMgr.Create("pre-migration"); err != nil {
+		if err := backupMgr.CreatePreMigration(); err != nil {
 			slog.Warn("pre-migration backup failed", "err", err)
 		}
-		_ = backupMgr.Prune()
 	}
 
 	// Run migrations
 	if err := database.Migrate(db, migrationsFS); err != nil {
 		slog.Error("failed to run migrations", "err", err)
 		os.Exit(1)
+	}
+	if pending {
+		_ = backupMgr.Prune()
 	}
 
 	// Load templates
@@ -249,8 +294,9 @@ func main() {
 	}
 	r.Use(logging.RequestLogger)
 	r.Use(middleware.Recoverer)
-	r.Use(maxBodyBytes(cfg.MaxUploadBytes))
 	r.Use(sessionManager.LoadAndSave)
+	r.Use(maxBodyBytes(sessionManager, cfg.MaxUploadBytes))
+	r.Use(multipartForm)
 	r.Use(csrfProtect)
 	r.Use(securityHeaders(cfg.SecureCookies))
 	r.Use(contentSecurityPolicy)

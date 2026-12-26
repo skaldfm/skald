@@ -1,6 +1,6 @@
 module github.com/skaldfm/skald
 
-go 1.25.0
+go 1.27.5
 
 require (
 	github.com/alexedwards/scs/v2 v2.9.0

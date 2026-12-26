@@ -2,8 +2,10 @@ package backup
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/skaldfm/skald/internal/database"
 )
@@ -137,5 +139,85 @@ func TestRestoreRejectsBadName(t *testing.T) {
 	}
 	if restart {
 		t.Fatal("restart must be false when the DB was never closed")
+	}
+}
+
+// TestRestoreOldestAtFullRetention restores the backup that the pre-restore
+// safety copy pushes past retention. Pruning before the copy used to delete it.
+func TestRestoreOldestAtFullRetention(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "skald.db")
+	db := openDB(t, dbPath)
+	if _, err := db.Exec("CREATE TABLE items (id INTEGER PRIMARY KEY)"); err != nil {
+		t.Fatalf("creating table: %v", err)
+	}
+
+	m := NewManager(db, dir, dbPath, 2)
+	oldest, err := m.Create("a")
+	if err != nil {
+		t.Fatalf("Create(a): %v", err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(m.FilePath(oldest), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO items DEFAULT VALUES"); err != nil {
+		t.Fatalf("inserting row: %v", err)
+	}
+	if _, err := m.Create("b"); err != nil {
+		t.Fatalf("Create(b): %v", err)
+	}
+
+	if _, err := m.Restore(oldest); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if _, err := os.Stat(m.FilePath(oldest)); err != nil {
+		t.Errorf("restored backup should survive the prune: %v", err)
+	}
+
+	db2 := openDB(t, dbPath)
+	defer db2.Close()
+	if n := countRows(t, db2); n != 0 {
+		t.Fatalf("expected 0 rows after restore, got %d", n)
+	}
+}
+
+// TestCreatePreMigrationSkipsDuplicates covers a restart loop on a failing
+// migration: unchanged data must not pile up copies, changed data must be saved.
+func TestCreatePreMigrationSkipsDuplicates(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "skald.db")
+	db := openDB(t, dbPath)
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec("CREATE TABLE items (id INTEGER PRIMARY KEY)"); err != nil {
+		t.Fatalf("creating table: %v", err)
+	}
+	m := NewManager(db, dir, dbPath, 2)
+
+	create := func() {
+		t.Helper()
+		if err := m.CreatePreMigration(); err != nil {
+			t.Fatalf("CreatePreMigration: %v", err)
+		}
+	}
+
+	create()
+	// Backup names have one-second resolution, so move the first one aside rather
+	// than sleeping.
+	if err := os.Rename(m.FilePath(mustList(t, m)[0].Name), m.FilePath("first.db")); err != nil {
+		t.Fatal(err)
+	}
+
+	create()
+	if got := mustList(t, m); len(got) != 1 || got[0].Name != "first.db" {
+		t.Fatalf("unchanged database: got %v, want only first.db", got)
+	}
+
+	if _, err := db.Exec("INSERT INTO items DEFAULT VALUES"); err != nil {
+		t.Fatalf("inserting row: %v", err)
+	}
+	create()
+	if got := len(mustList(t, m)); got != 2 {
+		t.Fatalf("changed database: got %d backups, want 2", got)
 	}
 }

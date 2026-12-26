@@ -4,6 +4,16 @@ All notable changes to Skald will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+- **Unauthenticated upload traversal fixed** — `/uploads/site/` could be escaped to read private uploads without logging in. Affects v0.4.0; upgrade.
+- **Temp-file disk exhaustion fixed** — uploads over 32 MB left their temp file behind permanently, including for requests that weren't logged in. Bodies from clients that aren't logged in are now capped at 1 MB.
+- Built with Go 1.27.5 (was 1.25.0) and Alpine 3.24 (was 3.20, end of life).
+
+### Fixed
+- Restoring the oldest backup at full retention no longer deletes that backup and fails.
+- A migration that keeps failing under a restart policy no longer evicts the backup history.
+- Oversized uploads are rejected with 413 instead of a misleading CSRF error.
+
 ## [0.4.0] - 2026-07-07
 
 Security-hardening and quality release from a deep code review (see `docs/code-review-2026-07.md`).

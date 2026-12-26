@@ -1,12 +1,17 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/alexedwards/scs/v2"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -123,5 +128,97 @@ func TestUploadsNoDirectoryListing(t *testing.T) {
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("directory listing status = %d, want 404", rec.Code)
+	}
+}
+
+// TestMultipartTempFilesRemoved sends uploads big enough to spool to disk through
+// a real server and the same middleware order as main(). A real server matters:
+// the leak came from net/http cleaning up only its own copy of the request.
+func TestMultipartTempFilesRemoved(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+
+	sm := scs.New()
+	var spooled int
+	r := chi.NewRouter()
+	r.Use(sm.LoadAndSave)
+	r.Use(func(next http.Handler) http.Handler { // stand-in for a logged-in session
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-Test-User") != "" {
+				sm.Put(r.Context(), "user_id", int64(1))
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	r.Use(maxBodyBytes(sm, 64<<20))
+	r.Use(multipartForm)
+	r.Post("/", func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(context.WithValue(r.Context(), http.ServerContextKey, nil))
+		f, _, err := r.FormFile("file")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		defer f.Close()
+		files, _ := os.ReadDir(tmp)
+		spooled = len(files)
+		n, _ := io.Copy(io.Discard, f)
+		if n != 40<<20 {
+			http.Error(w, "short file", http.StatusBadRequest)
+		}
+	})
+	srv := httptest.NewServer(r)
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", "big.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(make([]byte, 40<<20)); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	post := func(user string) int {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL, bytes.NewReader(body.Bytes()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		req.Header.Set("X-Test-User", user)
+		// Ask before sending, so a rejection arrives as a response rather than a
+		// connection reset halfway through the body.
+		req.Header.Set("Expect", "100-continue")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+
+	okStatus := post("1")
+	anonStatus := post("")
+	srv.Close() // waits for the handlers, and so their cleanup, to finish
+
+	if okStatus != http.StatusOK {
+		t.Errorf("logged-in upload: status = %d, want 200", okStatus)
+	}
+	if spooled == 0 {
+		t.Error("upload never spooled to disk, so the test proves nothing")
+	}
+	if anonStatus != http.StatusRequestEntityTooLarge {
+		t.Errorf("anonymous upload: status = %d, want 413", anonStatus)
+	}
+	left, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Errorf("%d temp files left behind, want 0", len(left))
 	}
 }

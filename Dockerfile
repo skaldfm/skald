@@ -10,7 +10,7 @@ COPY templates/ templates/
 RUN npx @tailwindcss/cli -i static/css/input.css -o static/css/style.css --minify
 
 # Go build stage
-FROM golang:1.25-alpine AS builder
+FROM golang:1.27-alpine AS builder
 WORKDIR /build
 
 # Dependencies first (cached layer)
@@ -29,7 +29,7 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=${VERSION}" -o skald .
 
 # Runtime stage
-FROM alpine:3.20
+FROM alpine:3.24
 
 RUN apk add --no-cache ca-certificates tzdata su-exec
 
