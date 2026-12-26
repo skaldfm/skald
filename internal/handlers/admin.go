@@ -222,8 +222,7 @@ func (h *AdminHandler) SetRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user.Role = role
-	if err := h.users.Update(user); err != nil {
+	if err := h.users.SetRole(id, role); err != nil {
 		serverError(w, r, err)
 		return
 	}

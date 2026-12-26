@@ -86,15 +86,48 @@ func (s *UserStore) Create(email, displayName, passwordHash, role string) (*User
 	return s.Get(id)
 }
 
-func (s *UserStore) Update(u *User) error {
+// Each of these saves only its own columns, so that a slow request working from
+// older data can't undo a change made meanwhile, such as a demotion.
+
+// UpdateProfile saves what users can edit about themselves.
+func (s *UserStore) UpdateProfile(id int64, email, displayName string) error {
 	_, err := s.db.Exec(
-		`UPDATE users SET email = ?, display_name = ?, password_hash = ?, role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		u.Email, u.DisplayName, u.PasswordHash, u.Role, u.ID,
+		`UPDATE users SET email = ?, display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		email, displayName, id,
 	)
 	if err != nil {
-		return fmt.Errorf("updating user %d: %w", u.ID, err)
+		return fmt.Errorf("updating profile of user %d: %w", id, err)
 	}
 	return nil
+}
+
+// SetRole changes a user's role.
+func (s *UserStore) SetRole(id int64, role string) error {
+	_, err := s.db.Exec(
+		`UPDATE users SET role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		role, id,
+	)
+	if err != nil {
+		return fmt.Errorf("setting role of user %d: %w", id, err)
+	}
+	return nil
+}
+
+// ChangePassword replaces the password hash, provided it is still oldHash. It
+// reports whether it did.
+func (s *UserStore) ChangePassword(id int64, oldHash, newHash string) (bool, error) {
+	result, err := s.db.Exec(
+		`UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND password_hash = ?`,
+		newHash, id, oldHash,
+	)
+	if err != nil {
+		return false, fmt.Errorf("changing password for user %d: %w", id, err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("changing password for user %d: %w", id, err)
+	}
+	return n > 0, nil
 }
 
 func (s *UserStore) List() ([]*User, error) {

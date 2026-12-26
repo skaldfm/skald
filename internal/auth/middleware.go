@@ -26,9 +26,16 @@ func LoadUser(sm *scs.SessionManager, users *models.UserStore) func(http.Handler
 			}
 
 			// Load user from session
-			userID := sm.GetInt64(r.Context(), "user_id")
+			userID := sm.GetInt64(r.Context(), sessionUserKey)
 			if userID > 0 {
 				user, err := users.Get(userID)
+				if err == nil && user != nil && sm.GetString(r.Context(), sessionPasswordKey) != passwordID(user) {
+					// Logged in before the password changed
+					if err := sm.Destroy(r.Context()); err != nil {
+						slog.Error("ending outdated session", "user_id", user.ID, "err", err)
+					}
+					user = nil
+				}
 				if err == nil && user != nil {
 					ctx := WithUser(r.Context(), user)
 					// For non-admins, load accessible show IDs

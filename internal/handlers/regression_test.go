@@ -207,67 +207,119 @@ func TestProfileUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ids []int64
+	var both []*models.User
 	for _, email := range []string{"me@example.com", "other@example.com"} {
 		u, err := users.Create(email, "", hash, "viewer")
 		if err != nil {
 			t.Fatal(err)
 		}
-		ids = append(ids, u.ID)
+		both = append(both, u)
 	}
+	me := both[0]
 	sm := scs.New()
+	sm.Store = auth.NewSQLiteStore(db)
+	sm.IdleTimeout = time.Hour // as in main: sessions are saved on every request
 	h := NewAuthHandler(users, models.NewGuestStore(db), sm, false)
 
-	login := func(userID int64) string {
+	// serve runs a handler behind the session and login middleware, returning the
+	// response and the session token the client ends up with.
+	serve := func(req *http.Request, token string, next http.HandlerFunc) (*httptest.ResponseRecorder, string) {
+		req.AddCookie(&http.Cookie{Name: sm.Cookie.Name, Value: token})
+		rr := httptest.NewRecorder()
+		sm.LoadAndSave(auth.LoadUser(sm, users)(auth.RequireAuth(next))).ServeHTTP(rr, req)
+		for _, c := range rr.Result().Cookies() {
+			if c.Name == sm.Cookie.Name {
+				token = c.Value
+			}
+		}
+		return rr, token
+	}
+	login := func(u *models.User) string {
 		ctx, err := sm.Load(context.Background(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		sm.Put(ctx, "user_id", userID)
+		if err := auth.StartSession(ctx, sm, u); err != nil {
+			t.Fatal(err)
+		}
 		token, _, err := sm.Commit(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return token
 	}
-	alive := func(token string) bool {
-		_, found, err := sm.Store.Find(token)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return found
+	loggedIn := func(token string) bool {
+		rr, _ := serve(httptest.NewRequest(http.MethodGet, "/", nil), token, func(http.ResponseWriter, *http.Request) {})
+		return rr.Code == http.StatusOK
 	}
-	current, elsewhere, stranger := login(ids[0]), login(ids[0]), login(ids[1])
-
-	update := func(form url.Values) int {
-		user, err := users.Get(ids[0])
-		if err != nil {
-			t.Fatal(err)
+	form := func(kv ...string) *http.Request {
+		v := url.Values{"email": {"me@example.com"}}
+		for i := 0; i < len(kv); i += 2 {
+			v.Set(kv[i], kv[i+1])
 		}
-		ctx, err := sm.Load(context.Background(), current)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req := httptest.NewRequest(http.MethodPost, "/profile", strings.NewReader(form.Encode()))
+		req := httptest.NewRequest(http.MethodPost, "/profile", strings.NewReader(v.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		rr := httptest.NewRecorder()
-		h.ProfileUpdate(rr, req.WithContext(auth.WithUser(ctx, user)))
-		return rr.Code
+		return req
+	}
+	change := func(from, to string) *http.Request {
+		return form("current_password", from, "new_password", to, "confirm_password", to)
 	}
 
-	if code := update(url.Values{"email": {"other@example.com"}}); code != http.StatusUnprocessableEntity {
-		t.Errorf("email already in use: status = %d, want 422", code)
+	before, elsewhere, stranger := login(me), login(me), login(both[1])
+
+	if rr, _ := serve(form("email", "other@example.com"), before, h.ProfileUpdate); rr.Code != http.StatusUnprocessableEntity {
+		t.Errorf("email already in use: status = %d, want 422", rr.Code)
 	}
-	if code := update(url.Values{"email": {"me@example.com"}, "display_name": {"Me"}}); code != http.StatusSeeOther || !alive(elsewhere) {
-		t.Errorf("name change: status = %d, other session alive = %v, want 303 true", code, alive(elsewhere))
+	if rr, _ := serve(form("display_name", "Me"), before, h.ProfileUpdate); rr.Code != http.StatusSeeOther || !loggedIn(elsewhere) {
+		t.Errorf("name change: status = %d, want 303 and other sessions kept", rr.Code)
 	}
-	code := update(url.Values{"email": {"me@example.com"}, "current_password": {"password1"},
-		"new_password": {"password2"}, "confirm_password": {"password2"}})
-	if code != http.StatusSeeOther {
-		t.Fatalf("password change: status = %d, want 303", code)
+
+	// Change the password while requests from another session are in progress: they
+	// are past the login check, and finish after the change.
+	var after string
+	inProgress := func(req *http.Request, during func()) *httptest.ResponseRecorder {
+		rr, _ := serve(req, elsewhere, func(w http.ResponseWriter, r *http.Request) {
+			during()
+			h.ProfileUpdate(w, r)
+		})
+		return rr
 	}
-	if !alive(current) || alive(elsewhere) || !alive(stranger) {
-		t.Errorf("after password change: current = %v, elsewhere = %v, other user = %v; want true false true",
-			alive(current), alive(elsewhere), alive(stranger))
+	inProgress(form("display_name", "Stale"), func() {
+		if err := users.SetRole(me.ID, "editor"); err != nil {
+			t.Fatal(err)
+		}
+		inner := inProgress(change("password1", "attacker1"), func() {
+			var rr *httptest.ResponseRecorder
+			if rr, after = serve(change("password1", "password2"), before, h.ProfileUpdate); rr.Code != http.StatusSeeOther {
+				t.Fatalf("password change: status = %d, want 303", rr.Code)
+			}
+		})
+		if inner.Code != http.StatusUnprocessableEntity {
+			t.Errorf("late password change using the old one: status = %d, want 422", inner.Code)
+		}
+	})
+
+	u, err := users.Get(me.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !auth.CheckPassword(u.PasswordHash, "password2") {
+		t.Error("the new password didn't stick")
+	}
+	if u.Role != "editor" || u.DisplayName != "Stale" {
+		t.Errorf("role = %q name = %q; want the new role kept and the name saved", u.Role, u.DisplayName)
+	}
+	for _, tc := range []struct {
+		name, token string
+		want        bool
+	}{
+		{"this browser, new token", after, true},
+		{"this browser, old token", before, false},
+		{"other session", elsewhere, false},
+		{"other user", stranger, true},
+	} {
+		if got := loggedIn(tc.token); got != tc.want {
+			t.Errorf("after password change, %s: logged in = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

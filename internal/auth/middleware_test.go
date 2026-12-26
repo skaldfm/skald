@@ -33,7 +33,9 @@ func TestLoadUserFailsClosed(t *testing.T) {
 	sm := scs.New()
 	reached := false
 	h := sm.LoadAndSave(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sm.Put(r.Context(), "user_id", editor.ID)
+		if err := StartSession(r.Context(), sm, editor); err != nil {
+			t.Fatal(err)
+		}
 		LoadUser(sm, users)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			reached = true
 			if AccessibleShowIDs(r.Context()) == nil {

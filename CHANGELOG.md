@@ -2,6 +2,12 @@
 
 All notable changes to Skald will be documented in this file.
 
+## [Unreleased]
+
+### Security
+- Changing your password now reliably ends every other session. A request already in progress could bring one back, and a copied cookie from the browser you made the change in kept working. **Everyone has to log in again once after upgrading.**
+- Saving a profile while an admin changes that user's role no longer restores the old role.
+
 ## [0.4.2] - 2026-12-26
 
 Upgrading is recommended, especially if you have users limited to certain shows. Migration 017 runs on first start, after the usual automatic backup.

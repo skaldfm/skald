@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -92,12 +91,10 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	h.loginLimiter.reset(ip)
 
-	// Prevent session fixation
-	if err := h.session.RenewToken(r.Context()); err != nil {
+	if err := auth.StartSession(r.Context(), h.session, user); err != nil {
 		serverError(w, r, err)
 		return
 	}
-	h.session.Put(r.Context(), "user_id", user.ID)
 
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
@@ -169,11 +166,10 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		Email: email,
 	})
 
-	if err := h.session.RenewToken(r.Context()); err != nil {
+	if err := auth.StartSession(r.Context(), h.session, user); err != nil {
 		serverError(w, r, err)
 		return
 	}
-	h.session.Put(r.Context(), "user_id", user.ID)
 
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
@@ -228,7 +224,6 @@ func (h *AuthHandler) ProfileUpdate(w http.ResponseWriter, r *http.Request) {
 	user.Email = email
 
 	// Password change (only if any password field is filled)
-	passwordChanged := false
 	if currentPassword != "" || newPassword != "" || confirmPassword != "" {
 		if !auth.CheckPassword(user.PasswordHash, currentPassword) {
 			renderErr("Current password is incorrect")
@@ -247,35 +242,31 @@ func (h *AuthHandler) ProfileUpdate(w http.ResponseWriter, r *http.Request) {
 			serverError(w, r, err)
 			return
 		}
+		changed, err := h.users.ChangePassword(user.ID, user.PasswordHash, hash)
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
+		if !changed { // someone else changed it since this request started
+			renderErr("Current password is incorrect")
+			return
+		}
 		user.PasswordHash = hash
-		passwordChanged = true
-	}
 
-	if err := h.users.Update(user); err != nil {
-		serverError(w, r, err)
-		return
-	}
-
-	if passwordChanged {
-		if err := h.endOtherSessions(r.Context(), user.ID); err != nil {
+		// Every session from before the change is now refused, this one included,
+		// so start it again.
+		if err := auth.StartSession(r.Context(), h.session, user); err != nil {
 			serverError(w, r, err)
 			return
 		}
 	}
 
-	http.Redirect(w, r, "/profile?saved=1", http.StatusSeeOther)
-}
+	if err := h.users.UpdateProfile(user.ID, email, name); err != nil {
+		serverError(w, r, err)
+		return
+	}
 
-// endOtherSessions logs the user out everywhere except the current session, so
-// changing a password also locks out anyone who was using the old one.
-func (h *AuthHandler) endOtherSessions(ctx context.Context, userID int64) error {
-	current := h.session.Token(ctx)
-	return h.session.Iterate(ctx, func(ctx context.Context) error {
-		if h.session.GetInt64(ctx, "user_id") != userID || h.session.Token(ctx) == current {
-			return nil
-		}
-		return h.session.Destroy(ctx)
-	})
+	http.Redirect(w, r, "/profile?saved=1", http.StatusSeeOther)
 }
 
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
@@ -362,11 +353,10 @@ func (h *AuthHandler) Setup(w http.ResponseWriter, r *http.Request) {
 	})
 
 	// Log the new user in
-	if err := h.session.RenewToken(r.Context()); err != nil {
+	if err := auth.StartSession(r.Context(), h.session, user); err != nil {
 		serverError(w, r, err)
 		return
 	}
-	h.session.Put(r.Context(), "user_id", user.ID)
 
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
