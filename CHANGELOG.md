@@ -2,7 +2,9 @@
 
 All notable changes to Skald will be documented in this file.
 
-## [Unreleased]
+## [0.4.2] - 2026-12-26
+
+Upgrading is recommended, especially if you have users limited to certain shows. Migration 017 runs on first start, after the usual automatic backup.
 
 ### Security
 - **Editors can no longer gain access to other shows' guests and sponsors** by linking them to their own episode or show. Pickers only offer people and sponsors from the user's shows, plus ones not linked anywhere yet.
