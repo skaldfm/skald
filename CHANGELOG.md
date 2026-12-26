@@ -2,6 +2,11 @@
 
 All notable changes to Skald will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Updated chi to 5.5.0. Skald did not use the function affected by CVE-2026-114437.
+
 ## [0.5.1] - 2026-12-26
 
 ### Fixed
