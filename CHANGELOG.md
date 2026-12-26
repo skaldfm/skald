@@ -2,7 +2,9 @@
 
 All notable changes to Skald will be documented in this file.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-26
+
+Everyone has to log in again once after upgrading. People and sponsors not linked to any show become visible to admins only, until they are linked.
 
 ### Added
 - **Backups include uploaded files.** Each backup snapshots `data/uploads/` using hard links, and restoring brings back the database and files together. Backups made before this version still restore the database only.
