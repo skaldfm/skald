@@ -33,6 +33,15 @@ make run   # or: go run . with SKALD_SECURE_COOKIES=false for plain-HTTP localho
 - [ ] **HTMX status pipeline** (episode detail) — changing status via the pipeline updates the badge without a full reload and doesn't paint success on a server error.
 - [ ] **Images still render** — artwork, avatars, and the site logo display inline (they load as `<img>` subresources, unaffected by the uploads `Content-Disposition: attachment`).
 
+## Added in v0.4.1–v0.5.2 (covered by tests, not yet seen in a real browser)
+
+- [ ] **Pickers** (episode, show, user show access) — the search box replaces the checkboxes without a distracting flash.
+- [ ] **Pickers with JavaScript off** — checkboxes show the current selection; saving keeps it, unticking removes.
+- [ ] **Form errors** — create an episode with a number that's taken: script, notes, tags, date and status are still filled in.
+- [ ] **Restore** — shows "Restoring Database", then returns to Backups by itself; uploaded files are back too.
+- [ ] **Password change** — another browser logged in as the same user is logged out; this one stays logged in.
+- [ ] **Prompter on a tablet** (HTTPS) — the screen stays on while scrolling and can sleep again when paused.
+
 ## Config knobs added this release (spot-check as needed)
 - `SKALD_TRUST_PROXY` (default false) — only set true behind a reverse proxy; gates `X-Forwarded-For` trust for the login rate-limiter.
 - `SKALD_METRICS_TOKEN` — when set, `/metrics` requires `Authorization: Bearer <token>`; empty leaves it open like `/health`.

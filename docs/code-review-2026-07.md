@@ -2,7 +2,19 @@
 
 Findings from a deep multi-area review (security/auth, backend correctness, frontend/templates, infra/ops). Each item is verified against actual code. Severity and file:line noted so items can be picked up independently later.
 
-Checkboxes are for tracking. **P0 is done (2026-07-07)** — built, vetted, and smoke-tested; the rest is outstanding.
+Checkboxes are for tracking.
+
+## Start here (updated 2026-12-26)
+
+**Current release: v0.5.2.** The bugs from this review and the August and December 2026 follow-ups are fixed; what changed is in `CHANGELOG.md`, v0.4.1 to v0.5.2.
+
+**Next, by hand:**
+- [ ] Browser QA: `docs/QA-checklist.md`, including the v0.5.x section
+- [ ] Prompter on a real tablet over HTTPS: the screen stays on while scrolling
+
+**Known mismatch:** the README calls the episode list sortable, but it has no sorting. Build it or fix the README (see "List-view sorting" below).
+
+**Then:** the features still unticked below. The "expanded" list near the end is ranked by value and effort.
 
 ---
 
@@ -10,7 +22,7 @@ Checkboxes are for tracking. **P0 is done (2026-07-07)** — built, vetted, and 
 
 - [x] **`/uploads/*` served with no authentication** — `main.go:116` → fixed in `main.go`
   Was mounted in the public section with directory listing enabled. **Fix applied:** `/uploads/*` moved inside the `RequireAuth` group; `/uploads/site/*` kept public for branding (login-page logo lives there); added a `noListFS` wrapper so directory listing returns 404. Smoke-tested: `site/logo.png`→200, `5/secret.txt`→302-to-auth, `site/`→404.
-  **Still open (P1):** any *authenticated* user can fetch any upload — per-show scoping of uploads is not yet enforced (entangled with the guest/sponsor scoping decision, P1 below).
+  **Follow-up, done in v0.4.2:** episode assets and sponsor order documents are limited to their show's users. Artwork stays visible to any logged-in user on purpose.
 
 - [x] **SQLite pragmas apply to only one pooled connection** — `database/database.go` → fixed
   **Fix applied:** pragmas moved into the DSN (`_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)`) so they apply to every connection; added `db.SetMaxOpenConns(1)` to serialize writes and avoid `SQLITE_BUSY`.
@@ -122,7 +134,7 @@ Checkboxes are for tracking. **P0 is done (2026-07-07)** — built, vetted, and 
 
 ## P2 — Frontend / UX bugs
 
-> **Status (2026-07-07):** ✅ All five frontend bugs below fixed in commit `f6ee865` (template-parse + renderMarkdown-structure verified). Progressive-enhancement / a11y section below is still open.
+> **Status (2026-07-07):** ✅ All five frontend bugs below fixed in commit `f6ee865` (template-parse + renderMarkdown-structure verified).
 
 - [x] **Prompter unusable on tablet (the stated target device)** — `templates/prompter/show.html` — ✅ DONE
   Controls bar now `flex flex-wrap` with `gap-y-2` so it wraps instead of overflowing; adjust buttons bumped to `px-2.5 py-1 text-sm` and colour swatches to `h-7 w-7` for tappability.
@@ -161,11 +173,11 @@ Checkboxes are for tracking. **P0 is done (2026-07-07)** — built, vetted, and 
 
 ## Cross-cutting / structural
 
-- [ ] **No tests exist at all** (zero `*_test.go`). Three RBAC bugs above (asset download, episode reassign, guest/sponsor scoping) are exactly what httptest integration tests over the auth matrix would catch. Start there + a migration round-trip test on a temp DB.
+- [x] **Tests** — unit and handler tests now cover scoping, uploads, backups, sessions, migrations and forms, and run in CI. Still thin: a systematic role × route matrix.
 - [x] **Transactional episode-save service** — ✅ DONE. `EpisodeStore.Save(ep, EpisodeLinks)` writes the row + tags/guests/hosts/sponsors in one transaction (`internal/models/tx.go` `withTx` + `dbtx`; each `Set*` refactored into a tx-aware core with the public method as a thin wrapper). Create and Update both call `Save`, so the row+links are atomic and the previously-swallowed errors in Create now propagate. Dead `LinkGuest` removed. Tests: `TestEpisodeSaveIsAtomic` (rollback on FK failure) + handler integration tests `TestEpisodeUpdatePersistsAllLinks` / `TestEpisodeCreateInheritsShowHosts` (first handler-level tests in the repo).
 - [x] **Shared upload helper** — ✅ DONE. `saveUpload(r, uploadSpec)` in `upload.go` centralizes the fixed-name file save (validate ext → mkdir → remove-old-if-different → copy → return uploads-relative path); `errBadUploadType` lets callers map a disallowed extension to 400 consistently. Applied to episode/show/guest artwork, sponsor order doc, and site logo (5 handlers). Error handling is now uniform: guests no longer 500 on a bad type and sponsorships no longer silently swallow failures. ~224 lines of duplication → one 67-line helper. Tests: `TestSaveUpload` (no-file / bad-ext / save+replace-removes-old). (The generic asset attachment in `assets.go` keeps its own path — different semantics: any file type, original filename, size/content-type tracked.)
-- [ ] **Central render/error helpers** — buffered render, generic 500 page, logged detail; kills the `err.Error()` leakage pattern in one place.
-- [ ] **Consistent authorization strategy** — scoping is enforced ad hoc per handler. A per-entity "can view/edit" check (guest/sponsorship/asset → via episode → show) would have prevented three findings.
+- [x] **Central render/error helpers** (done: `views.Render` buffers, `serverError` logs the detail and returns a generic 500) — buffered render, generic 500 page, logged detail; kills the `err.Error()` leakage pattern in one place.
+- [x] **Consistent authorization strategy** — guests and sponsors share one access rule across lists, pages, pickers and links (v0.5.0); episodes, shows and assets go through `requireShowAccess`/`requireShowEdit`.
 
 ---
 
@@ -234,7 +246,7 @@ The original five (prompter timing/WPM, segment jump list, markdown preview + di
 - [ ] **Tag filtering — tags are currently write-only.** Tags create/display fine but `EpisodeFilter` has no tag field, `episodes/index.html` has no tag filter, and chips link nowhere. Add `filter.Tag` join + link chips to `/episodes?tag=X`.
 - [ ] **Episode duplication** — `POST /episodes/{id}/duplicate`, composable from `Save(ep, EpisodeLinks)`. Weekly-format podcasters retype structure every episode.
 - [ ] **List-view sorting + publish-date column + pagination** — README claims "sortable" but `episode.go:86` hardcodes `ORDER BY updated_at DESC`, no sort param, no `LIMIT` anywhere (every list loads all rows), and the list doesn't even show publish date. Build it or fix the README claim.
-- [ ] **Record/session date on episodes** — only `PublishDate` exists (`episode.go:22`); calendar/timeline can't show when recording happens. Add `record_date` (migration 017) + second color on calendar/timeline.
+- [ ] **Record/session date on episodes** — only `PublishDate` exists (`episode.go:22`); calendar/timeline can't show when recording happens. Add `record_date` (new migration) + second color on calendar/timeline.
 - [ ] **Archive shows / age-out published episodes** — no archived flag anywhere; retired shows pollute every dropdown and the kanban Published column grows unbounded. Add `shows.archived` + cap the Published column.
 
 **Tier 2 — data lifecycle & money**
