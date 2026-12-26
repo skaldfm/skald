@@ -2,7 +2,7 @@
 
 All notable changes to Skald will be documented in this file.
 
-## [Unreleased]
+## [0.5.2] - 2026-12-26
 
 ### Fixed
 - **Forms keep what you typed when they come back with an error.** A taken episode number cleared the script, show notes, tags and dates of a new episode, and undid tag, host, guest and sponsor changes on an existing one. Sponsorship and show forms lost fields too. Chosen files still have to be picked again.
