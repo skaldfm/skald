@@ -592,12 +592,11 @@ func (h *EpisodeHandler) editData(r *http.Request, ep *models.Episode, errMsg st
 	allSp, _ := h.sponsorships.List()
 	linkedSpIDs, _ := h.sponsorships.SponsorshipIDsForEpisode(ep.ID)
 	allG, _ := h.guests.List()
-	hostG, _ := h.guests.ListHosts()
 	linkedGIDs, _ := h.guests.GuestIDsForEpisode(ep.ID)
 	linkedHostIDs, _ := h.guests.HostIDsForEpisode(ep.ID)
 
 	guestItems := guestPickerItems(allG, guestAllowed)
-	hostItems := guestPickerItems(hostG, guestAllowed)
+	hostItems := hostPickerItems(allG, guestAllowed, linkedHostIDs)
 	sponsorItems := make([]pickerItem, 0, len(allSp))
 	for _, s := range allSp {
 		if sponsorAllowed(s.ID) {

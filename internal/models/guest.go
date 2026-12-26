@@ -63,28 +63,6 @@ func (s *GuestStore) List() ([]Guest, error) {
 	return guests, rows.Err()
 }
 
-func (s *GuestStore) ListHosts() ([]Guest, error) {
-	rows, err := s.db.Query(`SELECT id, name, email, bio, website, company, podcast,
-		twitter, instagram, linkedin, mastodon, image, is_host, created_at, updated_at
-		FROM guests WHERE is_host = 1 ORDER BY name`)
-	if err != nil {
-		return nil, fmt.Errorf("listing hosts: %w", err)
-	}
-	defer rows.Close()
-
-	var guests []Guest
-	for rows.Next() {
-		var g Guest
-		if err := rows.Scan(&g.ID, &g.Name, &g.Email, &g.Bio, &g.Website,
-			&g.Company, &g.Podcast, &g.Twitter, &g.Instagram, &g.LinkedIn, &g.Mastodon,
-			&g.Image, &g.IsHost, &g.CreatedAt, &g.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scanning host: %w", err)
-		}
-		guests = append(guests, g)
-	}
-	return guests, rows.Err()
-}
-
 // AccessibleTo reports whether a guest is visible to a user limited to showIDs.
 // A guest is accessible if it is linked to an episode in one of those shows or is
 // a host of one of them. One that is linked to nothing is accessible only to the

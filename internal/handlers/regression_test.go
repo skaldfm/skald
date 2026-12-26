@@ -365,6 +365,8 @@ func TestPickerFormsWithoutJS(t *testing.T) {
 	mustExecH(t, db, `INSERT INTO episode_sponsorships (episode_id, sponsorship_id) VALUES (?, ?)`, f.myEp, f.freeSponsor)
 	mustExecH(t, db, `INSERT INTO show_hosts (show_id, guest_id) VALUES (?, ?)`, f.mine, f.freeGuest)
 	mustExecH(t, db, `INSERT INTO user_shows (user_id, show_id) VALUES (2, ?)`, f.mine)
+	// Someone who is no longer flagged as a host stays one where already linked.
+	mustExecH(t, db, `UPDATE guests SET is_host = 0 WHERE id = ?`, f.freeGuest)
 
 	ticked := regexp.MustCompile(`<input type="checkbox" name="(\w+_ids)" value="(\d+)" checked>`)
 	for _, tc := range []struct {

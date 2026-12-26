@@ -247,3 +247,16 @@ func TestUnlinkedVisibleToCreatorOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestHostPickerItems(t *testing.T) {
+	guests := []models.Guest{
+		{ID: 1, Name: "Host", IsHost: true},
+		{ID: 2, Name: "Former host, linked"},
+		{ID: 3, Name: "Guest"},
+		{ID: 4, Name: "Host out of scope", IsHost: true},
+	}
+	items := hostPickerItems(guests, func(id int64) bool { return id != 4 }, []int64{2})
+	if len(items) != 2 || items[0].ID != 1 || items[1].ID != 2 {
+		t.Errorf("got %v, want the host and the linked former host", items)
+	}
+}

@@ -197,12 +197,12 @@ func (h *ShowHandler) Edit(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	hostGuests, _ := h.guests.ListHosts()
+	guests, _ := h.guests.List()
 	hostIDs, _ := h.guests.HostIDsForShow(show.ID)
 
 	data := map[string]any{
 		"Show":          show,
-		"HostItems":     guestPickerItems(hostGuests, allowed),
+		"HostItems":     hostPickerItems(guests, allowed, hostIDs),
 		"LinkedHostIDs": hostIDs,
 		"IsAdmin":       auth.IsAdmin(auth.UserFromContext(r.Context())),
 	}
@@ -238,7 +238,7 @@ func (h *ShowHandler) Update(w http.ResponseWriter, r *http.Request) {
 			serverError(w, r, err)
 			return
 		}
-		hostGuests, _ := h.guests.ListHosts()
+		guests, _ := h.guests.List()
 		hostIDs, _ := h.guests.HostIDsForShow(show.ID)
 		show.Website = website
 		show.PodcastHost = podcastHost
@@ -246,7 +246,7 @@ func (h *ShowHandler) Update(w http.ResponseWriter, r *http.Request) {
 		data := map[string]any{
 			"Show":          show,
 			"Error":         "Name is required",
-			"HostItems":     guestPickerItems(hostGuests, allowed),
+			"HostItems":     hostPickerItems(guests, allowed, hostIDs),
 			"LinkedHostIDs": hostIDs,
 		}
 		w.WriteHeader(http.StatusUnprocessableEntity)

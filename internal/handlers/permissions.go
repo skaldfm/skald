@@ -114,3 +114,15 @@ func guestPickerItems(guests []models.Guest, allowed func(int64) bool) []pickerI
 	}
 	return items
 }
+
+// hostPickerItems is guestPickerItems for hosts: people flagged as hosts, plus any
+// already linked. Leaving those out would drop them on the next save.
+func hostPickerItems(guests []models.Guest, allowed func(int64) bool, linked []int64) []pickerItem {
+	var hosts []models.Guest
+	for _, g := range guests {
+		if g.IsHost || slices.Contains(linked, g.ID) {
+			hosts = append(hosts, g)
+		}
+	}
+	return guestPickerItems(hosts, allowed)
+}

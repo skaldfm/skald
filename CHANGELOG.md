@@ -6,6 +6,7 @@ All notable changes to Skald will be documented in this file.
 
 ### Fixed
 - **Saving a form without JavaScript no longer clears its links.** Episodes lost their hosts, guests and sponsors, shows their hosts, and users their show access, also when the picker script failed to load. The pickers now fall back to checkboxes.
+- Turning off someone's host flag no longer removes them as host from an episode or show the next time it is saved.
 
 ## [0.5.0] - 2026-12-26
 
