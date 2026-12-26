@@ -4,6 +4,10 @@ All notable changes to Skald will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-26
+
+Security and data-safety release. Upgrading from v0.4.0 is strongly recommended.
+
 ### Security
 - **Unauthenticated upload traversal fixed** — `/uploads/site/` could be escaped to read private uploads without logging in. Affects v0.4.0; upgrade.
 - **Temp-file disk exhaustion fixed** — uploads over 32 MB left their temp file behind permanently, including for requests that weren't logged in. Bodies from clients that aren't logged in are now capped at 1 MB.
@@ -12,6 +16,8 @@ All notable changes to Skald will be documented in this file.
 ### Fixed
 - Restoring the oldest backup at full retention no longer deletes that backup and fails.
 - A migration that keeps failing under a restart policy no longer evicts the backup history.
+- Restarting repeatedly no longer fills the retention window with fresh boot-time backups.
+- Guest images can be removed again, and a rejected episode edit no longer deletes the existing artwork file.
 - Oversized uploads are rejected with 413 instead of a misleading CSRF error.
 
 ## [0.4.0] - 2026-07-07
