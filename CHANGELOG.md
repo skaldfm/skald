@@ -4,6 +4,12 @@ All notable changes to Skald will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+- **Editors can no longer gain access to other shows' guests and sponsors** by linking them to their own episode or show. Pickers only offer people and sponsors from the user's shows, plus ones not linked anywhere yet.
+- **Sponsor order documents and episode assets are limited to their show's users** — they could be fetched by path under `/uploads/` by anyone logged in.
+- A failed show-access lookup now refuses the request instead of listing every show.
+- The next-episode-number hint no longer reveals episode numbers from shows you can't access.
+
 ## [0.4.1] - 2026-12-26
 
 Security and data-safety release. Upgrading from v0.4.0 is strongly recommended.

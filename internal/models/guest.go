@@ -173,6 +173,25 @@ func (s *GuestStore) AccessibleToShows(guestID int64, showIDs []int64) (bool, er
 	return !linked, nil // accessible only if orphaned
 }
 
+// AccessibleIDs returns every guest ID that AccessibleToShows would allow for a
+// user limited to showIDs.
+func (s *GuestStore) AccessibleIDs(showIDs []int64) (map[int64]bool, error) {
+	ph, args := inList(showIDs)
+	ids, err := queryIDSet(s.db, fmt.Sprintf(`
+		SELECT eg.guest_id FROM episode_guests eg JOIN episodes e ON e.id = eg.episode_id
+			WHERE e.show_id IN (%s)
+		UNION
+		SELECT guest_id FROM show_hosts WHERE show_id IN (%s)
+		UNION
+		SELECT id FROM guests
+			WHERE id NOT IN (SELECT guest_id FROM episode_guests)
+			AND id NOT IN (SELECT guest_id FROM show_hosts)`, ph, ph), append(args, args...)...)
+	if err != nil {
+		return nil, fmt.Errorf("listing accessible guest IDs: %w", err)
+	}
+	return ids, nil
+}
+
 func (s *GuestStore) Get(id int64) (*Guest, error) {
 	var g Guest
 	err := s.db.QueryRow(`SELECT id, name, email, bio, website, company, podcast,

@@ -292,7 +292,11 @@ func (h *EpisodeHandler) Edit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data := h.editData(r, ep, "")
+	data, err := h.editData(r, ep, "")
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
 	if err := views.Render(w, r, "episodes/edit.html", data); err != nil {
 		serverError(w, r, err)
 	}
@@ -369,7 +373,11 @@ func (h *EpisodeHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 		if exists {
 			code := views.EpisodeCode(ep.SeasonNumber, ep.EpisodeNumber)
-			data := h.editData(r, ep, fmt.Sprintf("%s already exists in this show", code))
+			data, err := h.editData(r, ep, fmt.Sprintf("%s already exists in this show", code))
+			if err != nil {
+				serverError(w, r, err)
+				return
+			}
 			w.WriteHeader(http.StatusUnprocessableEntity)
 			_ = views.Render(w, r, "episodes/edit.html", data)
 			return
@@ -377,9 +385,24 @@ func (h *EpisodeHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if ep.Title == "" {
-		data := h.editData(r, ep, "Title is required")
+		data, err := h.editData(r, ep, "Title is required")
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_ = views.Render(w, r, "episodes/edit.html", data)
+		return
+	}
+
+	links := models.EpisodeLinks{
+		TagNames:       parseTags(r.FormValue("tags")),
+		SponsorshipIDs: parseIDs(r.Form["sponsorship_ids"]),
+		GuestIDs:       parseIDs(r.Form["guest_ids"]),
+		HostIDs:        parseIDs(r.Form["host_ids"]),
+	}
+	if !requireLinkable(w, r, h.guests.AccessibleIDs, append(links.GuestIDs, links.HostIDs...)) ||
+		!requireLinkable(w, r, h.sponsorships.AccessibleIDs, links.SponsorshipIDs) {
 		return
 	}
 
@@ -414,12 +437,6 @@ func (h *EpisodeHandler) Update(w http.ResponseWriter, r *http.Request) {
 	// Persist the episode row and all its link tables (tags, sponsors, guests,
 	// hosts) in one transaction, so a failure can't leave the row updated but
 	// the user's selections half-applied.
-	links := models.EpisodeLinks{
-		TagNames:       parseTags(r.FormValue("tags")),
-		SponsorshipIDs: parseIDs(r.Form["sponsorship_ids"]),
-		GuestIDs:       parseIDs(r.Form["guest_ids"]),
-		HostIDs:        parseIDs(r.Form["host_ids"]),
-	}
 	if err := h.episodes.Save(ep, links); err != nil {
 		serverError(w, r, err)
 		return
@@ -481,6 +498,9 @@ func (h *EpisodeHandler) NextNumber(w http.ResponseWriter, r *http.Request) {
 	showID, _ := strconv.ParseInt(showIDStr, 10, 64)
 	if showID == 0 {
 		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if !requireShowAccess(w, r, showID) {
 		return
 	}
 
@@ -548,7 +568,16 @@ func formatIntSlice(nums []int) string {
 	return strings.Join(parts, ", ")
 }
 
-func (h *EpisodeHandler) editData(r *http.Request, ep *models.Episode, errMsg string) map[string]any {
+func (h *EpisodeHandler) editData(r *http.Request, ep *models.Episode, errMsg string) (map[string]any, error) {
+	guestAllowed, err := accessCheck(r, h.guests.AccessibleIDs)
+	if err != nil {
+		return nil, err
+	}
+	sponsorAllowed, err := accessCheck(r, h.sponsorships.AccessibleIDs)
+	if err != nil {
+		return nil, err
+	}
+
 	shows, _ := accessibleShows(r, h.shows)
 	tags, _ := h.tags.TagsForEpisode(ep.ID)
 	var tagNames []string
@@ -562,17 +591,13 @@ func (h *EpisodeHandler) editData(r *http.Request, ep *models.Episode, errMsg st
 	linkedGIDs, _ := h.guests.GuestIDsForEpisode(ep.ID)
 	linkedHostIDs, _ := h.guests.HostIDsForEpisode(ep.ID)
 
-	guestItems := make([]pickerItem, len(allG))
-	for i, g := range allG {
-		guestItems[i] = pickerItem{ID: g.ID, Name: g.Name}
-	}
-	hostItems := make([]pickerItem, len(hostG))
-	for i, g := range hostG {
-		hostItems[i] = pickerItem{ID: g.ID, Name: g.Name}
-	}
-	sponsorItems := make([]pickerItem, len(allSp))
-	for i, s := range allSp {
-		sponsorItems[i] = pickerItem{ID: s.ID, Name: s.Name}
+	guestItems := guestPickerItems(allG, guestAllowed)
+	hostItems := guestPickerItems(hostG, guestAllowed)
+	sponsorItems := make([]pickerItem, 0, len(allSp))
+	for _, s := range allSp {
+		if sponsorAllowed(s.ID) {
+			sponsorItems = append(sponsorItems, pickerItem{ID: s.ID, Name: s.Name})
+		}
 	}
 
 	data := map[string]any{
@@ -590,7 +615,7 @@ func (h *EpisodeHandler) editData(r *http.Request, ep *models.Episode, errMsg st
 	if errMsg != "" {
 		data["Error"] = errMsg
 	}
-	return data
+	return data, nil
 }
 
 func (h *EpisodeHandler) getEpisode(w http.ResponseWriter, r *http.Request) (*models.Episode, error) {

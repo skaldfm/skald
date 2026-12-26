@@ -66,13 +66,8 @@ func TestPublicSiteUploadsCannotEscape(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	private := forceDownload(http.StripPrefix("/uploads/",
-		http.FileServer(noListFS{http.Dir(uploads)})))
-	public := forceDownload(http.StripPrefix("/uploads/site/",
-		http.FileServer(noListFS{http.Dir(filepath.Join(uploads, "site"))})))
-
 	r := chi.NewRouter()
-	r.Handle("/uploads/site/*", public)
+	mountUploads(r, uploads, "site")
 	r.Group(func(r chi.Router) {
 		// Stand-in for auth.RequireAuth.
 		r.Use(func(next http.Handler) http.Handler {
@@ -80,7 +75,7 @@ func TestPublicSiteUploadsCannotEscape(t *testing.T) {
 				http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			})
 		})
-		r.Handle("/uploads/*", private)
+		mountUploads(r, uploads, "episodes", "shows", "guests")
 	})
 
 	// The public logo must still be reachable without auth.
@@ -108,6 +103,37 @@ func TestPublicSiteUploadsCannotEscape(t *testing.T) {
 		}
 		if rec.Body.String() == "PRIVATE" {
 			t.Errorf("%s: leaked private file contents", path)
+		}
+	}
+}
+
+// TestUploadsServeArtworkOnly checks that episode assets and sponsor order
+// documents can't be fetched by path once past RequireAuth, traversal included.
+func TestUploadsServeArtworkOnly(t *testing.T) {
+	uploads := t.TempDir()
+	for _, f := range []string{"episodes/1/artwork.png", "sponsorships/1/order.pdf", "1/take.wav"} {
+		p := filepath.Join(uploads, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("DATA"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := chi.NewRouter()
+	mountUploads(r, uploads, "episodes", "shows", "guests")
+
+	for path, want := range map[string]int{
+		"/uploads/episodes/1/artwork.png":                         http.StatusOK,
+		"/uploads/sponsorships/1/order.pdf":                       http.StatusNotFound,
+		"/uploads/1/take.wav":                                     http.StatusNotFound,
+		"/uploads/episodes/%2e%2e/sponsorships/1/order.pdf":       http.StatusNotFound,
+		"/uploads/episodes/%2e%2e%2fsponsorships%2f1%2forder.pdf": http.StatusNotFound,
+	} {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != want {
+			t.Errorf("%s: status = %d, want %d", path, rec.Code, want)
 		}
 	}
 }

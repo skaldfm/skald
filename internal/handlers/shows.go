@@ -193,16 +193,17 @@ func (h *ShowHandler) Edit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	allowed, err := accessCheck(r, h.guests.AccessibleIDs)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
 	hostGuests, _ := h.guests.ListHosts()
 	hostIDs, _ := h.guests.HostIDsForShow(show.ID)
-	hostItems := make([]pickerItem, len(hostGuests))
-	for i, g := range hostGuests {
-		hostItems[i] = pickerItem{ID: g.ID, Name: g.Name}
-	}
 
 	data := map[string]any{
 		"Show":          show,
-		"HostItems":     hostItems,
+		"HostItems":     guestPickerItems(hostGuests, allowed),
 		"LinkedHostIDs": hostIDs,
 		"IsAdmin":       auth.IsAdmin(auth.UserFromContext(r.Context())),
 	}
@@ -233,23 +234,29 @@ func (h *ShowHandler) Update(w http.ResponseWriter, r *http.Request) {
 	color := r.FormValue("color")
 
 	if name == "" {
+		allowed, err := accessCheck(r, h.guests.AccessibleIDs)
+		if err != nil {
+			serverError(w, r, err)
+			return
+		}
 		hostGuests, _ := h.guests.ListHosts()
 		hostIDs, _ := h.guests.HostIDsForShow(show.ID)
-		hostItems := make([]pickerItem, len(hostGuests))
-		for i, g := range hostGuests {
-			hostItems[i] = pickerItem{ID: g.ID, Name: g.Name}
-		}
 		show.Website = website
 		show.PodcastHost = podcastHost
 		show.Color = color
 		data := map[string]any{
 			"Show":          show,
 			"Error":         "Name is required",
-			"HostItems":     hostItems,
+			"HostItems":     guestPickerItems(hostGuests, allowed),
 			"LinkedHostIDs": hostIDs,
 		}
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_ = views.Render(w, r, "shows/edit.html", data)
+		return
+	}
+
+	hostIDs := parseIDs(r.Form["host_ids"])
+	if !requireLinkable(w, r, h.guests.AccessibleIDs, hostIDs) {
 		return
 	}
 
@@ -292,12 +299,6 @@ func (h *ShowHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Save hosts
-	var hostIDs []int64
-	for _, s := range r.Form["host_ids"] {
-		if id, err := strconv.ParseInt(s, 10, 64); err == nil {
-			hostIDs = append(hostIDs, id)
-		}
-	}
 	if err := h.guests.SetShowHosts(show.ID, hostIDs); err != nil {
 		serverError(w, r, err)
 		return

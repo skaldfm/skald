@@ -72,6 +72,22 @@ func forceDownload(next http.Handler) http.Handler {
 	})
 }
 
+// mountUploads serves the given subdirectories of uploads/ as downloads, without
+// directory listings.
+//
+// Each one gets its own file server rooted at that subdirectory. chi matches the
+// literal prefix, and so picks the route and its auth, *before* http.FileServer
+// normalizes the path. With a shared server, /uploads/site/%2e%2e%2f<id>/<file>
+// escaped into the private tree. Rooted here, a traversal can only ever clean to
+// a path inside the same subdirectory.
+func mountUploads(r chi.Router, uploadsDir string, subdirs ...string) {
+	for _, sub := range subdirs {
+		prefix := "/uploads/" + sub + "/"
+		files := http.FileServer(noListFS{http.Dir(filepath.Join(uploadsDir, sub))})
+		r.Handle(prefix+"*", forceDownload(http.StripPrefix(prefix, files)))
+	}
+}
+
 // maxAnonBodyBytes caps request bodies from clients that aren't logged in, who
 // only ever submit the small login/register/setup forms.
 const maxAnonBodyBytes = 1 << 20
@@ -306,22 +322,10 @@ func main() {
 	fileServer := http.FileServer(http.FS(staticFS))
 	r.Handle("/static/*", http.StripPrefix("/static/", fileServer))
 
-	// User uploads: everything under /uploads is private and served behind
-	// RequireAuth (below), except /uploads/site/* which holds public branding
-	// (the site logo, referenced on the unauthenticated login page). Directory
-	// listing is disabled so the tree can't be enumerated.
-	//
-	// The public branding route gets its own file server rooted at uploads/site
-	// rather than sharing the private one. chi matches the literal "/uploads/site/"
-	// prefix and the auth decision is made *before* http.FileServer normalizes the
-	// path, so a shared server let an unauthenticated request escape the public
-	// subtree — GET /uploads/site/%2e%2e%2f<episodeID>/<file> returned private
-	// uploads. Rooting the public server at uploads/site means a traversal can
-	// only ever clean to a path inside site/.
+	// Public branding: the site logo, shown on the unauthenticated login page.
+	// All other uploads are mounted behind RequireAuth below.
 	uploadsDir := filepath.Join(cfg.DataDir, "uploads")
-	uploadsServer := forceDownload(http.StripPrefix("/uploads/", http.FileServer(noListFS{http.Dir(uploadsDir)})))
-	siteUploadsServer := forceDownload(http.StripPrefix("/uploads/site/", http.FileServer(noListFS{http.Dir(filepath.Join(uploadsDir, "site"))})))
-	r.Handle("/uploads/site/*", siteUploadsServer)
+	mountUploads(r, uploadsDir, "site")
 
 	r.Get("/robots.txt", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, staticFS, "robots.txt")
@@ -389,10 +393,11 @@ func main() {
 		r.Use(auth.LoadUser(sessionManager, userStore))
 		r.Use(auth.RequireAuth)
 
-		// Private user uploads (episode/show/guest artwork, scripts, sponsor
-		// order docs). Any authenticated user may fetch these; per-show scoping
-		// is tracked separately (see docs/code-review-2026-07.md P1).
-		r.Handle("/uploads/*", uploadsServer)
+		// Artwork, viewable by any logged-in user. Episode assets and sponsor
+		// order documents are deliberately not served from here: they are limited
+		// to a show's users, so they go through /assets/{id}/download and
+		// /sponsorships/{id}/order, which check access.
+		mountUploads(r, uploadsDir, "episodes", "shows", "guests")
 
 		// Home / Dashboard
 		dashboardHandler := handlers.NewDashboardHandler(episodeStore, showStore, guestStore)

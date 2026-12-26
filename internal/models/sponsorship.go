@@ -130,6 +130,22 @@ func (s *SponsorshipStore) AccessibleToShows(sponsorshipID int64, showIDs []int6
 	return !linked, nil // accessible only if orphaned
 }
 
+// AccessibleIDs returns every sponsorship ID that AccessibleToShows would allow
+// for a user limited to showIDs.
+func (s *SponsorshipStore) AccessibleIDs(showIDs []int64) (map[int64]bool, error) {
+	ph, args := inList(showIDs)
+	ids, err := queryIDSet(s.db, fmt.Sprintf(`
+		SELECT es.sponsorship_id FROM episode_sponsorships es JOIN episodes e ON e.id = es.episode_id
+			WHERE e.show_id IN (%s)
+		UNION
+		SELECT id FROM sponsorships
+			WHERE id NOT IN (SELECT sponsorship_id FROM episode_sponsorships)`, ph), args...)
+	if err != nil {
+		return nil, fmt.Errorf("listing accessible sponsorship IDs: %w", err)
+	}
+	return ids, nil
+}
+
 func (s *SponsorshipStore) Get(id int64) (*Sponsorship, error) {
 	var sp Sponsorship
 	err := s.db.QueryRow(`SELECT id, name, description, script, cpm, average_listens, total_cost,

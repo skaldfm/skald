@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -33,12 +34,16 @@ func LoadUser(sm *scs.SessionManager, users *models.UserStore) func(http.Handler
 					// For non-admins, load accessible show IDs
 					if !IsAdmin(user) {
 						showIDs, err := users.ShowIDsForUser(user.ID)
-						if err == nil {
-							if showIDs == nil {
-								showIDs = []int64{} // empty, not nil — means "no shows"
-							}
-							ctx = WithShowIDs(ctx, showIDs)
+						if err != nil {
+							// Must not continue: missing show IDs mean "all shows".
+							slog.Error("loading show access", "user_id", user.ID, "err", err)
+							http.Error(w, "Internal server error", http.StatusInternalServerError)
+							return
 						}
+						if showIDs == nil {
+							showIDs = []int64{} // empty, not nil — means "no shows"
+						}
+						ctx = WithShowIDs(ctx, showIDs)
 					}
 					r = r.WithContext(ctx)
 				}

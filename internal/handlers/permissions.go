@@ -47,3 +47,49 @@ func requireShowEdit(w http.ResponseWriter, r *http.Request, showID int64) bool 
 	}
 	return true
 }
+
+// accessCheck returns a predicate for which IDs the user may see and link. list
+// is a store's AccessibleIDs method; admins skip it and may use everything.
+//
+// Linking a guest or sponsorship to an episode is what grants a show's users
+// access to it, so both the pickers and the submitted IDs must be checked —
+// otherwise linking someone else's record is a way to gain access to it.
+func accessCheck(r *http.Request, list func([]int64) (map[int64]bool, error)) (func(int64) bool, error) {
+	showIDs := auth.AccessibleShowIDs(r.Context())
+	if showIDs == nil {
+		return func(int64) bool { return true }, nil
+	}
+	allowed, err := list(showIDs)
+	if err != nil {
+		return nil, err
+	}
+	return func(id int64) bool { return allowed[id] }, nil
+}
+
+// requireLinkable writes an error and returns false unless the user may link
+// every one of ids.
+func requireLinkable(w http.ResponseWriter, r *http.Request, list func([]int64) (map[int64]bool, error), ids []int64) bool {
+	allowed, err := accessCheck(r, list)
+	if err != nil {
+		serverError(w, r, err)
+		return false
+	}
+	for _, id := range ids {
+		if !allowed(id) {
+			http.Error(w, "Forbidden: a selected person or sponsor belongs to a show you can't access", http.StatusForbidden)
+			return false
+		}
+	}
+	return true
+}
+
+// guestPickerItems converts guests to picker entries, keeping only allowed ones.
+func guestPickerItems(guests []models.Guest, allowed func(int64) bool) []pickerItem {
+	items := make([]pickerItem, 0, len(guests))
+	for _, g := range guests {
+		if allowed(g.ID) {
+			items = append(items, pickerItem{ID: g.ID, Name: g.Name})
+		}
+	}
+	return items
+}

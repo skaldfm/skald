@@ -33,6 +33,7 @@ func (h *SponsorshipHandler) Routes() chi.Router {
 	r.Post("/", h.Create)
 	r.Get("/{id}", h.Show)
 	r.Get("/{id}/edit", h.Edit)
+	r.Get("/{id}/order", h.DownloadOrder)
 	r.Post("/{id}", h.Update)
 	r.Post("/{id}/delete", h.DeleteConfirm)
 	return r
@@ -143,6 +144,21 @@ func (h *SponsorshipHandler) Show(w http.ResponseWriter, r *http.Request) {
 	if err := views.Render(w, r, "sponsorships/show.html", data); err != nil {
 		serverError(w, r, err)
 	}
+}
+
+// DownloadOrder serves the order document. It goes through here rather than the
+// /uploads file servers because contracts are limited to the sponsor's shows.
+func (h *SponsorshipHandler) DownloadOrder(w http.ResponseWriter, r *http.Request) {
+	sp, err := h.getSponsorship(w, r)
+	if sp == nil || err != nil {
+		return
+	}
+	if sp.OrderFile == "" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="`+path.Base(sp.OrderFile)+`"`)
+	http.ServeFile(w, r, filepath.Join(h.dataDir, "uploads", filepath.FromSlash(sp.OrderFile)))
 }
 
 func (h *SponsorshipHandler) Edit(w http.ResponseWriter, r *http.Request) {

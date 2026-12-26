@@ -234,3 +234,50 @@ func TestSponsorshipAccessibleToShows(t *testing.T) {
 		})
 	}
 }
+
+// TestAccessibleIDsMatchesAccessibleToShows pins the bulk lookup to the single
+// one, since the same rule is written in both queries.
+func TestAccessibleIDsMatchesAccessibleToShows(t *testing.T) {
+	db := newTestDB(t)
+	var shows, eps []int64
+	for range 2 {
+		s := mustExec(t, db, `INSERT INTO shows (name) VALUES ('S')`)
+		shows = append(shows, s)
+		eps = append(eps, mustExec(t, db, `INSERT INTO episodes (show_id, title) VALUES (?, 'E')`, s))
+	}
+	// IDs 1-5: unlinked, first show, second show, both, second show's host.
+	for range 5 {
+		mustExec(t, db, `INSERT INTO guests (name) VALUES ('G')`)
+		mustExec(t, db, `INSERT INTO sponsorships (name) VALUES ('Sp')`)
+	}
+	for _, l := range [][2]int64{{eps[0], 2}, {eps[1], 3}, {eps[0], 4}, {eps[1], 4}} {
+		mustExec(t, db, `INSERT INTO episode_guests (episode_id, guest_id) VALUES (?, ?)`, l[0], l[1])
+		mustExec(t, db, `INSERT INTO episode_sponsorships (episode_id, sponsorship_id) VALUES (?, ?)`, l[0], l[1])
+	}
+	mustExec(t, db, `INSERT INTO show_hosts (show_id, guest_id) VALUES (?, 5)`, shows[1])
+
+	guests, sponsors := NewGuestStore(db), NewSponsorshipStore(db)
+	for _, scope := range [][]int64{{}, {shows[0]}, {shows[1]}, shows} {
+		for name, s := range map[string]struct {
+			one func(int64, []int64) (bool, error)
+			all func([]int64) (map[int64]bool, error)
+		}{
+			"guests":   {guests.AccessibleToShows, guests.AccessibleIDs},
+			"sponsors": {sponsors.AccessibleToShows, sponsors.AccessibleIDs},
+		} {
+			all, err := s.all(scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for id := int64(1); id <= 5; id++ {
+				one, err := s.one(id, scope)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if all[id] != one {
+					t.Errorf("%s %d, scope %v: AccessibleIDs = %v, AccessibleToShows = %v", name, id, scope, all[id], one)
+				}
+			}
+		}
+	}
+}
